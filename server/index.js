@@ -1,0 +1,1371 @@
+import express from 'express';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { db, hashPassword, transaction, verifyPassword } from './db.js';
+import { REWARD, findItem } from './catalog.js';
+import { getCompanion } from './companion.js';
+import {
+  addDays,
+  buildAnalytics,
+  buildDay,
+  buildExerciseProgression,
+  buildStats,
+  computeWorkoutConsistency,
+  getSettings,
+  getWeeklyPlan,
+  isDateKey,
+  isRestSplitName,
+  listLoggedExercises,
+  todayKey,
+  weekdayForDate,
+} from './day.js';
+import { estimateNutrition } from './nutrition.js';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const app = express();
+const PORT = Number(process.env.PORT || 3000);
+const SESSION_COOKIE = 'cadence_session';
+const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const PLANNING_CATEGORIES = ['deep', 'study', 'fitness', 'personal', 'break', 'admin'];
+const STUDY_COLORS = ['sage', 'sky', 'amber', 'violet', 'slate', 'clay'];
+const SESSION_MODES = ['countdown', 'stopwatch', 'manual'];
+const CALENDAR_KINDS = ['event', 'deadline'];
+const BLOCK_DAY_START = 6 * 60;
+const BLOCK_DAY_END = 23 * 60;
+
+class HttpError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+app.set('trust proxy', 1);
+app.disable('x-powered-by');
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'same-origin');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  next();
+});
+app.use(express.json({ limit: '120kb' }));
+
+/* ------------------------------------------------------------------ */
+/* Auth helpers                                                        */
+/* ------------------------------------------------------------------ */
+
+function readCookie(req, name) {
+  const header = req.headers.cookie;
+  if (!header) return null;
+  for (const part of header.split(';')) {
+    const index = part.indexOf('=');
+    if (index < 0) continue;
+    if (part.slice(0, index).trim() === name) {
+      try {
+        return decodeURIComponent(part.slice(index + 1).trim());
+      } catch {
+        return null;
+      }
+    }
+  }
+  return null;
+}
+
+function sessionCookieFlags(req) {
+  // Render terminates HTTPS at its proxy and forwards X-Forwarded-Proto.
+  return req.secure ? '; Secure' : '';
+}
+
+function setSessionCookie(req, res, token) {
+  const maxAge = Math.floor(SESSION_TTL_MS / 1000);
+  res.setHeader(
+    'Set-Cookie',
+    `${SESSION_COOKIE}=${token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${maxAge}${sessionCookieFlags(req)}`
+  );
+}
+
+function clearSessionCookie(req, res) {
+  res.setHeader('Set-Cookie', `${SESSION_COOKIE}=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0${sessionCookieFlags(req)}`);
+}
+
+function requireAuth(req, res, next) {
+  const token = readCookie(req, SESSION_COOKIE);
+  if (!token) return res.status(401).json({ error: 'Please sign in to continue.' });
+  const session = db
+    .prepare(
+      `SELECT s.token, s.expires_at AS expiresAt, u.id AS userId, u.username
+       FROM sessions s JOIN users u ON u.id = s.user_id
+       WHERE s.token = ?`
+    )
+    .get(token);
+  if (!session || session.expiresAt < Date.now()) {
+    if (session) db.prepare('DELETE FROM sessions WHERE token = ?').run(token);
+    clearSessionCookie(req, res);
+    return res.status(401).json({ error: 'Your session expired. Please sign in again.' });
+  }
+  req.user = { id: session.userId, username: session.username };
+  req.sessionToken = token;
+  return next();
+}
+
+/* ------------------------------------------------------------------ */
+/* Validation helpers                                                  */
+/* ------------------------------------------------------------------ */
+
+function requireDate(value, label = 'date') {
+  if (!isDateKey(value)) throw new HttpError(400, `A valid ${label} is required.`);
+  return value;
+}
+
+function requireString(value, label, { min = 1, max = 200 } = {}) {
+  if (typeof value !== 'string') throw new HttpError(400, `${label} is required.`);
+  const trimmed = value.trim();
+  if (trimmed.length < min) throw new HttpError(400, `${label} is required.`);
+  if (trimmed.length > max) throw new HttpError(400, `${label} must be ${max} characters or fewer.`);
+  return trimmed;
+}
+
+function nullableGoal(value, label, min, max, { integer = true } = {}) {
+  if (value === null || value === undefined || value === '') return null;
+  const number = Number(value);
+  if (!Number.isFinite(number) || number < min || number > max) {
+    throw new HttpError(400, `${label} must be between ${min} and ${max}.`);
+  }
+  if (integer && !Number.isInteger(number)) throw new HttpError(400, `${label} must be a whole number.`);
+  return number;
+}
+
+function requireNumber(value, label, { min = -Infinity, max = Infinity, integer = false } = {}) {
+  const number = typeof value === 'number' ? value : Number(value);
+  if (value === null || value === '' || !Number.isFinite(number)) {
+    throw new HttpError(400, `${label} must be a number.`);
+  }
+  if (number < min || number > max) throw new HttpError(400, `${label} must be between ${min} and ${max}.`);
+  if (integer && !Number.isInteger(number)) throw new HttpError(400, `${label} must be a whole number.`);
+  return number;
+}
+
+function parseId(value, label = 'ID') {
+  const id = Number(value);
+  if (!Number.isInteger(id) || id <= 0) throw new HttpError(400, `Invalid ${label}.`);
+  return id;
+}
+
+function timeToMinutes(value, label) {
+  if (typeof value !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(value)) {
+    throw new HttpError(400, `${label} must use HH:MM (24-hour) time.`);
+  }
+  const [hours, minutes] = value.split(':').map(Number);
+  return hours * 60 + minutes;
+}
+
+function nowIso() {
+  return new Date().toISOString();
+}
+
+function dateSpanDays(start, end) {
+  const startMs = Date.parse(`${start}T00:00:00Z`);
+  const endMs = Date.parse(`${end}T00:00:00Z`);
+  return Math.round((endMs - startMs) / 86400000) + 1;
+}
+
+function requireRange(startValue, endValue, { label = 'date range', maxDays = 62 } = {}) {
+  const start = requireDate(startValue, 'start date');
+  const end = requireDate(endValue, 'end date');
+  if (end < start) throw new HttpError(400, 'The end date must not be before the start date.');
+  if (dateSpanDays(start, end) > maxDays) throw new HttpError(400, `Keep the ${label} to ${maxDays} days or fewer.`);
+  return { start, end };
+}
+
+/* ------------------------------------------------------------------ */
+/* Public routes                                                       */
+/* ------------------------------------------------------------------ */
+
+app.get('/api/health', (_req, res) => {
+  res.json({ ok: true });
+});
+
+app.post('/api/auth/login', (req, res) => {
+  const { username, password } = req.body || {};
+  if (typeof username !== 'string' || typeof password !== 'string') {
+    throw new HttpError(400, 'Enter your username and password.');
+  }
+  const user = db.prepare('SELECT id, username, password_hash FROM users WHERE username = ?').get(username.trim());
+  if (!user || !verifyPassword(password, user.password_hash)) {
+    throw new HttpError(401, 'Incorrect username or password.');
+  }
+
+  const token = randomBytes(32).toString('hex');
+  const now = Date.now();
+  db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(now);
+  db.prepare('INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)').run(token, user.id, now + SESSION_TTL_MS);
+  setSessionCookie(req, res, token);
+  res.json({ user: { id: user.id, username: user.username } });
+});
+
+app.post('/api/auth/logout', (req, res) => {
+  const token = readCookie(req, SESSION_COOKIE);
+  if (token) db.prepare('DELETE FROM sessions WHERE token = ?').run(token);
+  clearSessionCookie(req, res);
+  res.json({ ok: true });
+});
+
+app.get('/api/auth/me', requireAuth, (req, res) => {
+  res.json({ user: req.user });
+});
+
+/* ------------------------------------------------------------------ */
+/* Everything below needs a valid session and scopes data to req.user  */
+/* ------------------------------------------------------------------ */
+
+app.use('/api', requireAuth);
+
+app.put('/api/auth/password', (req, res) => {
+  const userId = req.user.id;
+  const currentPassword = typeof req.body?.currentPassword === 'string' ? req.body.currentPassword : '';
+  const newPassword = typeof req.body?.newPassword === 'string' ? req.body.newPassword : '';
+  if (!currentPassword || !newPassword) {
+    throw new HttpError(400, 'Enter your current password and a new password.');
+  }
+  if (newPassword.length < 8) throw new HttpError(400, 'New password must be at least 8 characters.');
+  if (newPassword.length > 200) throw new HttpError(400, 'New password must be 200 characters or fewer.');
+
+  const user = db
+    .prepare('SELECT id, username, password_hash FROM users WHERE id = ?')
+    .get(userId);
+  if (!user) throw new HttpError(404, 'User not found.');
+  if (!verifyPassword(currentPassword, user.password_hash)) {
+    throw new HttpError(400, 'Your current password is not correct.');
+  }
+  if (newPassword === currentPassword) {
+    throw new HttpError(400, 'New password must be different from your current password.');
+  }
+  if (newPassword.toLowerCase() === user.username.toLowerCase()) {
+    throw new HttpError(400, 'Choose a password that is not your username.');
+  }
+
+  transaction(() => {
+    db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashPassword(newPassword), userId);
+    // Keep this session active and sign out every other session for this profile.
+    db.prepare('DELETE FROM sessions WHERE user_id = ? AND token != ?').run(userId, req.sessionToken);
+    db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(Date.now());
+  });
+  res.json({ ok: true });
+});
+
+app.get('/api/day/:date', (req, res) => {
+  const date = requireDate(req.params.date);
+  res.json({ day: buildDay(req.user.id, date) });
+});
+
+/* ---------------------------- Habits ------------------------------- */
+
+app.post('/api/habits', (req, res) => {
+  const userId = req.user.id;
+  const date = requireDate(req.body?.date);
+  const createdDate = req.body?.createdDate ? requireDate(req.body.createdDate, 'created date') : date;
+  const name = requireString(req.body?.name, 'Habit name', { max: 60 });
+
+  const count = db.prepare('SELECT COUNT(*) AS count FROM habits WHERE user_id = ?').get(userId).count;
+  if (count >= 40) throw new HttpError(400, 'You can keep up to 40 habits.');
+  const duplicate = db
+    .prepare('SELECT id FROM habits WHERE user_id = ? AND lower(name) = lower(?)')
+    .get(userId, name);
+  if (duplicate) throw new HttpError(409, 'That habit already exists.');
+
+  db.prepare('INSERT INTO habits (user_id, name, created_date, created_at) VALUES (?, ?, ?, ?)').run(
+    userId,
+    name,
+    createdDate,
+    nowIso()
+  );
+  res.status(201).json({ day: buildDay(userId, date) });
+});
+
+app.put('/api/habits/:id/log', (req, res) => {
+  const userId = req.user.id;
+  const habitId = parseId(req.params.id, 'habit');
+  const date = requireDate(req.body?.date);
+  const done = req.body?.done === true;
+  const habit = db.prepare('SELECT id, created_date FROM habits WHERE id = ? AND user_id = ?').get(habitId, userId);
+  if (!habit) throw new HttpError(404, 'Habit not found.');
+  if (habit.created_date > date) throw new HttpError(400, 'This habit did not exist on that date.');
+
+  db.prepare(
+    `INSERT INTO habit_logs (habit_id, date, done) VALUES (?, ?, ?)
+     ON CONFLICT(habit_id, date) DO UPDATE SET done = excluded.done`
+  ).run(habitId, date, done ? 1 : 0);
+  res.json({ day: buildDay(userId, date) });
+});
+
+app.delete('/api/habits/:id', (req, res) => {
+  const userId = req.user.id;
+  const habitId = parseId(req.params.id, 'habit');
+  const date = requireDate(req.query.date);
+  const result = db.prepare('DELETE FROM habits WHERE id = ? AND user_id = ?').run(habitId, userId);
+  if (result.changes === 0) throw new HttpError(404, 'Habit not found.');
+  res.json({ day: buildDay(userId, date) });
+});
+
+/* ------------------------- Daily body logs ------------------------- */
+
+const DAY_UPDATERS = {
+  water: {
+    column: 'water_ml',
+    validate: (value) => Math.round(requireNumber(value, 'Water', { min: 0, max: 20000 })),
+  },
+  reading: {
+    column: 'reading_pages',
+    validate: (value) => Math.round(requireNumber(value, 'Pages', { min: 0, max: 5000 })),
+  },
+  sleep: {
+    column: 'sleep_hours',
+    validate: (value) =>
+      value === null
+        ? null
+        : Math.round(requireNumber(value, 'Sleep hours', { min: 0, max: 24 }) * 100) / 100,
+  },
+  screen: {
+    column: 'screen_actual_min',
+    validate: (value) =>
+      value === null ? null : Math.round(requireNumber(value, 'Screen time', { min: 0, max: 1440 })),
+  },
+  nutrition: {
+    column: 'nutrition_meals',
+    validate: (value) => Math.round(requireNumber(value, 'Meals', { min: 0, max: 30 })),
+  },
+};
+
+function updateDayField(req, res, config, bodyKey) {
+  const userId = req.user.id;
+  const date = requireDate(req.params.date);
+  const value = config.validate(req.body?.[bodyKey]);
+  const now = nowIso();
+  db.prepare(
+    `INSERT INTO day_logs (user_id, date, ${config.column}, updated_at) VALUES (?, ?, ?, ?)
+     ON CONFLICT(user_id, date) DO UPDATE SET ${config.column} = excluded.${config.column}, updated_at = excluded.updated_at`
+  ).run(userId, date, value, now);
+  res.json({ day: buildDay(userId, date) });
+}
+
+app.put('/api/day/:date/water', (req, res) => updateDayField(req, res, DAY_UPDATERS.water, 'actualMl'));
+app.put('/api/day/:date/reading', (req, res) => updateDayField(req, res, DAY_UPDATERS.reading, 'pages'));
+app.put('/api/day/:date/sleep', (req, res) => updateDayField(req, res, DAY_UPDATERS.sleep, 'hours'));
+app.put('/api/day/:date/screen', (req, res) => updateDayField(req, res, DAY_UPDATERS.screen, 'actualMin'));
+app.put('/api/day/:date/nutrition', (req, res) => updateDayField(req, res, DAY_UPDATERS.nutrition, 'meals'));
+
+app.put('/api/day/:date/rest', (req, res) => {
+  const userId = req.user.id;
+  const date = requireDate(req.params.date);
+  if (typeof req.body?.restDay !== 'boolean') throw new HttpError(400, 'Rest day must be true or false.');
+  const restValue = req.body.restDay ? 1 : 0;
+  db.prepare(
+    `INSERT INTO day_logs (user_id, date, rest_day, updated_at) VALUES (?, ?, ?, ?)
+     ON CONFLICT(user_id, date) DO UPDATE SET rest_day = excluded.rest_day, updated_at = excluded.updated_at`
+  ).run(userId, date, restValue, nowIso());
+  res.json({ day: buildDay(userId, date), consistency: computeWorkoutConsistency(userId, date) });
+});
+
+app.put('/api/day/:date/workout', (req, res) => {
+  const userId = req.user.id;
+  const date = requireDate(req.params.date);
+  if (!Array.isArray(req.body?.completedExerciseIds)) {
+    throw new HttpError(400, 'completedExerciseIds must be a list.');
+  }
+  const weekday = weekdayForDate(date);
+  const planRow = db
+    .prepare('SELECT exercises FROM workout_plans WHERE user_id = ? AND weekday = ?')
+    .get(userId, weekday);
+  let validIds = [];
+  try {
+    validIds = JSON.parse(planRow?.exercises || '[]').map((exercise) => exercise.id);
+  } catch {
+    validIds = [];
+  }
+  const allowed = new Set(validIds);
+  const requested = new Set(req.body.completedExerciseIds.filter((id) => typeof id === 'string'));
+  const cleanIds = validIds.filter((id) => requested.has(id));
+
+  db.prepare(
+    `INSERT INTO day_logs (user_id, date, completed_exercise_ids, updated_at) VALUES (?, ?, ?, ?)
+     ON CONFLICT(user_id, date) DO UPDATE SET completed_exercise_ids = excluded.completed_exercise_ids, updated_at = excluded.updated_at`
+  ).run(userId, date, JSON.stringify(cleanIds), nowIso());
+  res.json({ day: buildDay(userId, date) });
+});
+
+/* ---------------------------- Settings ----------------------------- */
+
+app.get('/api/settings', (req, res) => {
+  res.json({ settings: getSettings(req.user.id) });
+});
+
+app.put('/api/settings', (req, res) => {
+  const userId = req.user.id;
+  const body = req.body || {};
+  const date = requireDate(body.date);
+  const current = getSettings(userId);
+
+  let waterUnit = current.waterUnit;
+  let waterGoal = current.waterGoal;
+  let glassMl = current.glassMl;
+  let readingGoal = current.readingGoal;
+  let screenGoalMin = current.screenGoalMin;
+  let studyTargetMin = current.studyTargetMin;
+  let nutritionGoal = current.nutritionGoal;
+  let calorieGoal = current.calorieGoal;
+  let proteinGoal = current.proteinGoal;
+  let carbsGoal = current.carbsGoal;
+  let fatsGoal = current.fatsGoal;
+
+  if ('waterUnit' in body) {
+    if (body.waterUnit !== null && body.waterUnit !== 'glasses' && body.waterUnit !== 'ml') {
+      throw new HttpError(400, 'Water unit must be glasses or ml.');
+    }
+    waterUnit = body.waterUnit;
+  }
+  if ('waterGoal' in body) {
+    waterGoal = body.waterGoal === null ? null : requireNumber(body.waterGoal, 'Water goal', { min: 0, max: 20000 });
+  }
+  if ('glassMl' in body) {
+    glassMl = Math.round(requireNumber(body.glassMl, 'Glass size', { min: 50, max: 2000 }));
+  }
+  if ((waterUnit === null) !== (waterGoal === null)) {
+    throw new HttpError(400, 'Water goal and unit must be set together.');
+  }
+  if (waterUnit === 'glasses' && waterGoal !== null && (!Number.isInteger(waterGoal) || waterGoal < 1 || waterGoal > 40)) {
+    throw new HttpError(400, 'Glasses goal must be a whole number between 1 and 40.');
+  }
+  if (waterUnit === 'ml' && waterGoal !== null && (!Number.isInteger(waterGoal) || waterGoal < 50 || waterGoal > 20000)) {
+    throw new HttpError(400, 'Water goal must be a whole number between 50 and 20000 ml.');
+  }
+  if ('readingGoal' in body) readingGoal = nullableGoal(body.readingGoal, 'Reading goal', 1, 2000, { integer: true });
+  if ('screenGoalMin' in body) screenGoalMin = nullableGoal(body.screenGoalMin, 'Screen time goal', 15, 1440, { integer: true });
+  if ('studyTargetMin' in body) studyTargetMin = nullableGoal(body.studyTargetMin, 'Study target', 5, 1440, { integer: true });
+  if ('nutritionGoal' in body) nutritionGoal = nullableGoal(body.nutritionGoal, 'Nutrition goal', 1, 20, { integer: true });
+  if ('calorieGoal' in body) calorieGoal = nullableGoal(body.calorieGoal, 'Calorie goal', 500, 15000, { integer: true });
+  if ('proteinGoal' in body) proteinGoal = nullableGoal(body.proteinGoal, 'Protein goal', 10, 500, { integer: true });
+  if ('carbsGoal' in body) carbsGoal = nullableGoal(body.carbsGoal, 'Carbs goal', 0, 1000, { integer: true });
+  if ('fatsGoal' in body) fatsGoal = nullableGoal(body.fatsGoal, 'Fats goal', 0, 500, { integer: true });
+
+  db.prepare(
+    `UPDATE settings SET water_unit = ?, water_goal = ?, glass_ml = ?, reading_goal = ?,
+       screen_goal_min = ?, study_target_min = ?, nutrition_goal = ?, calorie_goal = ?,
+       protein_goal = ?, carbs_goal = ?, fats_goal = ?, updated_at = ?
+     WHERE user_id = ?`
+  ).run(
+    waterUnit, waterGoal, glassMl, readingGoal, screenGoalMin, studyTargetMin, nutritionGoal,
+    calorieGoal, proteinGoal, carbsGoal, fatsGoal, nowIso(), userId
+  );
+
+  res.json({ day: buildDay(userId, date) });
+});
+
+/* ------------------------------ Study ------------------------------ */
+
+function subjectFromRow(row) {
+  return { id: row.id, name: row.name, color: row.color, createdAt: row.created_at };
+}
+
+function requireSubjectColor(value) {
+  if (typeof value !== 'string' || !STUDY_COLORS.includes(value)) {
+    throw new HttpError(400, 'Choose a valid subject color.');
+  }
+  return value;
+}
+
+app.get('/api/subjects', (req, res) => {
+  const rows = db
+    .prepare('SELECT id, name, color, created_at FROM study_subjects WHERE user_id = ? ORDER BY id ASC')
+    .all(req.user.id);
+  res.json({ subjects: rows.map(subjectFromRow) });
+});
+
+app.post('/api/subjects', (req, res) => {
+  const userId = req.user.id;
+  const body = req.body || {};
+  const name = requireString(body.name, 'Subject name', { max: 40 });
+  const color = body.color === undefined ? 'sage' : requireSubjectColor(body.color);
+  const count = db.prepare('SELECT COUNT(*) AS count FROM study_subjects WHERE user_id = ?').get(userId).count;
+  if (count >= 30) throw new HttpError(400, 'You can keep up to 30 subjects.');
+  const duplicate = db
+    .prepare('SELECT id FROM study_subjects WHERE user_id = ? AND lower(name) = lower(?)')
+    .get(userId, name);
+  if (duplicate) throw new HttpError(409, 'You already have a subject with that name.');
+  const now = nowIso();
+  const result = db
+    .prepare('INSERT INTO study_subjects (user_id, name, color, created_at, updated_at) VALUES (?, ?, ?, ?, ?)')
+    .run(userId, name, color, now, now);
+  const row = db
+    .prepare('SELECT id, name, color, created_at FROM study_subjects WHERE id = ? AND user_id = ?')
+    .get(Number(result.lastInsertRowid), userId);
+  res.status(201).json({ subject: subjectFromRow(row) });
+});
+
+app.put('/api/subjects/:id', (req, res) => {
+  const userId = req.user.id;
+  const id = parseId(req.params.id, 'subject');
+  const existing = db
+    .prepare('SELECT id, name, color, created_at FROM study_subjects WHERE id = ? AND user_id = ?')
+    .get(id, userId);
+  if (!existing) throw new HttpError(404, 'Subject not found.');
+  const body = req.body || {};
+  const name = body.name === undefined ? existing.name : requireString(body.name, 'Subject name', { max: 40 });
+  const color = body.color === undefined ? existing.color : requireSubjectColor(body.color);
+  const duplicate = db
+    .prepare('SELECT id FROM study_subjects WHERE user_id = ? AND lower(name) = lower(?) AND id != ?')
+    .get(userId, name, id);
+  if (duplicate) throw new HttpError(409, 'You already have a subject with that name.');
+  db.prepare('UPDATE study_subjects SET name = ?, color = ?, updated_at = ? WHERE id = ? AND user_id = ?').run(
+    name,
+    color,
+    nowIso(),
+    id,
+    userId
+  );
+  const row = db
+    .prepare('SELECT id, name, color, created_at FROM study_subjects WHERE id = ? AND user_id = ?')
+    .get(id, userId);
+  res.json({ subject: subjectFromRow(row) });
+});
+
+app.delete('/api/subjects/:id', (req, res) => {
+  const userId = req.user.id;
+  const id = parseId(req.params.id, 'subject');
+  const existing = db.prepare('SELECT id FROM study_subjects WHERE id = ? AND user_id = ?').get(id, userId);
+  if (!existing) throw new HttpError(404, 'Subject not found.');
+  transaction(() => {
+    // Keep completed sessions; they hold a copy of the subject name and color.
+    db.prepare('UPDATE study_sessions SET subject_id = NULL WHERE user_id = ? AND subject_id = ?').run(userId, id);
+    db.prepare('DELETE FROM study_subjects WHERE id = ? AND user_id = ?').run(id, userId);
+  });
+  res.json({ ok: true, id });
+});
+
+app.post('/api/study/sessions', (req, res) => {
+  const userId = req.user.id;
+  const body = req.body || {};
+  const date = requireDate(body.date);
+  const minutes = requireNumber(body.minutes, 'Minutes', { min: 1, max: 1440, integer: true });
+  const mode = body.mode === undefined || body.mode === null ? 'manual' : body.mode;
+  if (!SESSION_MODES.includes(mode)) throw new HttpError(400, 'Choose a valid session mode.');
+
+  let labelInput = '';
+  if (body.label !== undefined && body.label !== null) {
+    if (typeof body.label !== 'string') throw new HttpError(400, 'Session note must be text.');
+    labelInput = body.label.trim().slice(0, 80);
+  }
+
+  let subject = null;
+  if (body.subjectId !== undefined && body.subjectId !== null && body.subjectId !== '') {
+    const subjectId = parseId(body.subjectId, 'subject');
+    subject = db
+      .prepare('SELECT id, name, color FROM study_subjects WHERE id = ? AND user_id = ?')
+      .get(subjectId, userId);
+    if (!subject) throw new HttpError(404, 'Subject not found.');
+  }
+
+  const label = labelInput || subject?.name || 'Focus session';
+  db.prepare(
+    `INSERT INTO study_sessions (user_id, date, minutes, label, subject_id, subject_name, subject_color, mode, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    userId,
+    date,
+    minutes,
+    label,
+    subject?.id ?? null,
+    subject?.name ?? '',
+    subject?.color ?? '',
+    mode,
+    nowIso()
+  );
+  res.status(201).json({ day: buildDay(userId, date) });
+});
+
+app.delete('/api/study/sessions/:id', (req, res) => {
+  const userId = req.user.id;
+  const id = parseId(req.params.id, 'session');
+  const row = db.prepare('SELECT id, date FROM study_sessions WHERE id = ? AND user_id = ?').get(id, userId);
+  if (!row) throw new HttpError(404, 'Study session not found.');
+  const date = req.query.date ? requireDate(req.query.date) : row.date;
+  db.prepare('DELETE FROM study_sessions WHERE id = ? AND user_id = ?').run(id, userId);
+  res.json({ day: buildDay(userId, date) });
+});
+
+/* ----------------------------- Planning ---------------------------- */
+
+function validateBlockBody(body) {
+  const title = requireString(body.title, 'Block title', { max: 80 });
+  const startTime = body.startTime;
+  const endTime = body.endTime;
+  const startMinutes = timeToMinutes(startTime, 'Start time');
+  const endMinutes = timeToMinutes(endTime, 'End time');
+  if (endMinutes <= startMinutes) throw new HttpError(400, 'End time must be after start time.');
+  if (startMinutes < BLOCK_DAY_START || endMinutes > BLOCK_DAY_END) {
+    throw new HttpError(400, 'Blocks must fit between 06:00 and 23:00.');
+  }
+  const category = typeof body.category === 'string' ? body.category : '';
+  if (!PLANNING_CATEGORIES.includes(category)) throw new HttpError(400, 'Choose a valid block category.');
+  let notes = '';
+  if (body.notes !== undefined && body.notes !== null) {
+    if (typeof body.notes !== 'string') throw new HttpError(400, 'Notes must be text.');
+    notes = body.notes.trim();
+    if (notes.length > 300) throw new HttpError(400, 'Notes must be 300 characters or fewer.');
+  }
+  return { title, startTime, endTime, startMinutes, endMinutes, category, notes };
+}
+
+app.get('/api/planning/week', (req, res) => {
+  const userId = req.user.id;
+  const start = requireDate(req.query.start, 'week start');
+  const end = addDays(start, 6);
+  const blocks = db
+    .prepare(
+      `SELECT id, date, title, start_time AS startTime, end_time AS endTime, category, notes
+       FROM planning_blocks WHERE user_id = ? AND date BETWEEN ? AND ?
+       ORDER BY date ASC, start_time ASC, id ASC`
+    )
+    .all(userId, start, end)
+    .map((row) => ({ ...row }));
+  res.json({ start, end, blocks });
+});
+
+app.post('/api/planning', (req, res) => {
+  const userId = req.user.id;
+  const date = requireDate(req.body?.date);
+  const block = validateBlockBody(req.body || {});
+  const overlap = db
+    .prepare('SELECT id FROM planning_blocks WHERE user_id = ? AND date = ? AND start_time < ? AND end_time > ?')
+    .get(userId, date, block.endTime, block.startTime);
+  if (overlap) throw new HttpError(409, 'That time overlaps with another block.');
+  const now = nowIso();
+  const result = db
+    .prepare(
+      `INSERT INTO planning_blocks (user_id, date, title, start_time, end_time, category, notes, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+    .run(userId, date, block.title, block.startTime, block.endTime, block.category, block.notes, now, now);
+  res.status(201).json({ blockId: Number(result.lastInsertRowid), day: buildDay(userId, date) });
+});
+
+app.put('/api/planning/:id', (req, res) => {
+  const userId = req.user.id;
+  const id = parseId(req.params.id, 'block');
+  const existing = db.prepare('SELECT id, date FROM planning_blocks WHERE id = ? AND user_id = ?').get(id, userId);
+  if (!existing) throw new HttpError(404, 'Time block not found.');
+  const block = validateBlockBody(req.body || {});
+  const overlap = db
+    .prepare(
+      'SELECT id FROM planning_blocks WHERE user_id = ? AND date = ? AND id != ? AND start_time < ? AND end_time > ?'
+    )
+    .get(userId, existing.date, id, block.endTime, block.startTime);
+  if (overlap) throw new HttpError(409, 'That time overlaps with another block.');
+  db.prepare(
+    `UPDATE planning_blocks SET title = ?, start_time = ?, end_time = ?, category = ?, notes = ?, updated_at = ?
+     WHERE id = ? AND user_id = ?`
+  ).run(block.title, block.startTime, block.endTime, block.category, block.notes, nowIso(), id, userId);
+  const dayDate = isDateKey(req.body?.date) ? req.body.date : existing.date;
+  res.json({ day: buildDay(userId, dayDate) });
+});
+
+app.delete('/api/planning/:id', (req, res) => {
+  const userId = req.user.id;
+  const id = parseId(req.params.id, 'block');
+  const existing = db.prepare('SELECT id, date FROM planning_blocks WHERE id = ? AND user_id = ?').get(id, userId);
+  if (!existing) throw new HttpError(404, 'Time block not found.');
+  db.prepare('DELETE FROM planning_blocks WHERE id = ? AND user_id = ?').run(id, userId);
+  const date = req.query.date && isDateKey(req.query.date) ? req.query.date : existing.date;
+  res.json({ day: buildDay(userId, date) });
+});
+
+/* --------------------------- Calendar events ----------------------- */
+
+function eventFromRow(row) {
+  return { id: row.id, date: row.date, title: row.title, kind: row.kind, createdAt: row.created_at };
+}
+
+function validateEventBody(body) {
+  const date = requireDate(body.date);
+  const title = requireString(body.title, 'Event title', { max: 100 });
+  const kind = body.kind === undefined ? 'event' : body.kind;
+  if (!CALENDAR_KINDS.includes(kind)) throw new HttpError(400, 'Choose event or deadline.');
+  return { date, title, kind };
+}
+
+app.get('/api/calendar', (req, res) => {
+  const userId = req.user.id;
+  const { start, end } = requireRange(req.query.start, req.query.end, {
+    label: 'calendar range',
+    maxDays: 62,
+  });
+  const rows = db
+    .prepare(
+      `SELECT id, date, title, kind, created_at FROM calendar_events
+       WHERE user_id = ? AND date BETWEEN ? AND ?
+       ORDER BY date ASC, CASE kind WHEN 'deadline' THEN 0 ELSE 1 END, id ASC`
+    )
+    .all(userId, start, end);
+  res.json({ events: rows.map(eventFromRow) });
+});
+
+app.post('/api/calendar', (req, res) => {
+  const userId = req.user.id;
+  const event = validateEventBody(req.body || {});
+  const now = nowIso();
+  const result = db
+    .prepare('INSERT INTO calendar_events (user_id, date, title, kind, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(userId, event.date, event.title, event.kind, now, now);
+  const row = db
+    .prepare('SELECT id, date, title, kind, created_at FROM calendar_events WHERE id = ? AND user_id = ?')
+    .get(Number(result.lastInsertRowid), userId);
+  res.status(201).json({ event: eventFromRow(row) });
+});
+
+app.put('/api/calendar/:id', (req, res) => {
+  const userId = req.user.id;
+  const id = parseId(req.params.id, 'event');
+  const existing = db.prepare('SELECT id FROM calendar_events WHERE id = ? AND user_id = ?').get(id, userId);
+  if (!existing) throw new HttpError(404, 'Event not found.');
+  const event = validateEventBody(req.body || {});
+  db.prepare(
+    'UPDATE calendar_events SET date = ?, title = ?, kind = ?, updated_at = ? WHERE id = ? AND user_id = ?'
+  ).run(event.date, event.title, event.kind, nowIso(), id, userId);
+  const row = db
+    .prepare('SELECT id, date, title, kind, created_at FROM calendar_events WHERE id = ? AND user_id = ?')
+    .get(id, userId);
+  res.json({ event: eventFromRow(row) });
+});
+
+app.delete('/api/calendar/:id', (req, res) => {
+  const userId = req.user.id;
+  const id = parseId(req.params.id, 'event');
+  const existing = db.prepare('SELECT id FROM calendar_events WHERE id = ? AND user_id = ?').get(id, userId);
+  if (!existing) throw new HttpError(404, 'Event not found.');
+  db.prepare('DELETE FROM calendar_events WHERE id = ? AND user_id = ?').run(id, userId);
+  res.json({ ok: true, id });
+});
+
+/* --------------------------- Tomorrow tasks ------------------------ */
+
+function taskFromRow(row) {
+  return {
+    id: row.id,
+    date: row.plan_date,
+    title: row.title,
+    position: row.position,
+    done: Number(row.done) === 1,
+  };
+}
+
+function tasksInRange(userId, from, to) {
+  return db
+    .prepare(
+      `SELECT id, plan_date, title, position, done FROM planning_tasks
+       WHERE user_id = ? AND plan_date BETWEEN ? AND ?
+       ORDER BY plan_date ASC, position ASC, id ASC`
+    )
+    .all(userId, from, to)
+    .map(taskFromRow);
+}
+
+app.get('/api/tasks', (req, res) => {
+  const { start, end } = requireRange(req.query.from, req.query.to, {
+    label: 'task range',
+    maxDays: 31,
+  });
+  res.json({ tasks: tasksInRange(req.user.id, start, end) });
+});
+
+app.post('/api/tasks', (req, res) => {
+  const userId = req.user.id;
+  const body = req.body || {};
+  const date = requireDate(body.date);
+  const title = requireString(body.title, 'Task title', { max: 100 });
+  const count = db
+    .prepare('SELECT COUNT(*) AS count FROM planning_tasks WHERE user_id = ? AND plan_date = ?')
+    .get(userId, date).count;
+  if (count >= 30) throw new HttpError(400, 'Keep each day to 30 tasks or fewer.');
+  const maxPosition = db
+    .prepare('SELECT COALESCE(MAX(position), -1) AS max FROM planning_tasks WHERE user_id = ? AND plan_date = ?')
+    .get(userId, date).max;
+  const now = nowIso();
+  const result = db
+    .prepare(
+      `INSERT INTO planning_tasks (user_id, plan_date, title, position, done, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 0, ?, ?)`
+    )
+    .run(userId, date, title, maxPosition + 1, now, now);
+  const row = db
+    .prepare('SELECT id, plan_date, title, position, done FROM planning_tasks WHERE id = ? AND user_id = ?')
+    .get(Number(result.lastInsertRowid), userId);
+  res.status(201).json({ task: taskFromRow(row) });
+});
+
+app.post('/api/tasks/carry', (req, res) => {
+  const userId = req.user.id;
+  const body = req.body || {};
+  const fromDate = requireDate(body.fromDate, 'from date');
+  const toDate = requireDate(body.toDate, 'to date');
+  if (toDate <= fromDate) throw new HttpError(400, 'Tasks can only move to a later date.');
+  const unfinished = db
+    .prepare(
+      `SELECT id, title FROM planning_tasks
+       WHERE user_id = ? AND plan_date = ? AND done = 0 ORDER BY position ASC, id ASC`
+    )
+    .all(userId, fromDate);
+  const existing = db
+    .prepare('SELECT lower(title) AS title FROM planning_tasks WHERE user_id = ? AND plan_date = ?')
+    .all(userId, toDate);
+  const titles = new Set(existing.map((row) => row.title));
+  let nextPosition =
+    db
+      .prepare('SELECT COALESCE(MAX(position), -1) AS max FROM planning_tasks WHERE user_id = ? AND plan_date = ?')
+      .get(userId, toDate).max + 1;
+  let added = 0;
+  const now = nowIso();
+  transaction(() => {
+    for (const task of unfinished) {
+      const key = task.title.trim().toLowerCase();
+      if (titles.has(key)) continue;
+      titles.add(key);
+      db.prepare(
+        `INSERT INTO planning_tasks (user_id, plan_date, title, position, done, created_at, updated_at)
+         VALUES (?, ?, ?, ?, 0, ?, ?)`
+      ).run(userId, toDate, task.title, nextPosition, now, now);
+      nextPosition += 1;
+      added += 1;
+    }
+  });
+  res.json({
+    fromDate,
+    toDate,
+    added,
+    skipped: unfinished.length - added,
+    tasks: tasksInRange(userId, fromDate, toDate),
+  });
+});
+
+app.put('/api/tasks/reorder', (req, res) => {
+  const userId = req.user.id;
+  const body = req.body || {};
+  const date = requireDate(body.date);
+  if (!Array.isArray(body.ids)) throw new HttpError(400, 'Task order must be a list.');
+  const existing = db
+    .prepare('SELECT id FROM planning_tasks WHERE user_id = ? AND plan_date = ?')
+    .all(userId, date)
+    .map((row) => row.id);
+  const ids = body.ids.map((value) => {
+    const number = Number(value);
+    if (!Number.isInteger(number) || number <= 0) throw new HttpError(400, 'Task order is invalid.');
+    return number;
+  });
+  if (
+    ids.length !== existing.length ||
+    new Set(ids).size !== ids.length ||
+    ids.some((id) => !existing.includes(id))
+  ) {
+    throw new HttpError(400, 'Task order is out of date. Reload and try again.');
+  }
+  const now = nowIso();
+  transaction(() => {
+    ids.forEach((id, index) => {
+      db.prepare('UPDATE planning_tasks SET position = ?, updated_at = ? WHERE id = ? AND user_id = ?').run(
+        index,
+        now,
+        id,
+        userId
+      );
+    });
+  });
+  res.json({ date, tasks: tasksInRange(userId, date, date) });
+});
+
+app.put('/api/tasks/:id', (req, res) => {
+  const userId = req.user.id;
+  const id = parseId(req.params.id, 'task');
+  const existing = db
+    .prepare('SELECT id, plan_date, title, position, done FROM planning_tasks WHERE id = ? AND user_id = ?')
+    .get(id, userId);
+  if (!existing) throw new HttpError(404, 'Task not found.');
+  const body = req.body || {};
+  const title = 'title' in body ? requireString(body.title, 'Task title', { max: 100 }) : existing.title;
+  let done = Number(existing.done) === 1;
+  if ('done' in body) {
+    if (typeof body.done !== 'boolean') throw new HttpError(400, 'Done must be true or false.');
+    done = body.done;
+  }
+  db.prepare('UPDATE planning_tasks SET title = ?, done = ?, updated_at = ? WHERE id = ? AND user_id = ?').run(
+    title,
+    done ? 1 : 0,
+    nowIso(),
+    id,
+    userId
+  );
+  const row = db
+    .prepare('SELECT id, plan_date, title, position, done FROM planning_tasks WHERE id = ? AND user_id = ?')
+    .get(id, userId);
+  res.json({ task: taskFromRow(row) });
+});
+
+app.delete('/api/tasks/:id', (req, res) => {
+  const userId = req.user.id;
+  const id = parseId(req.params.id, 'task');
+  const existing = db.prepare('SELECT id FROM planning_tasks WHERE id = ? AND user_id = ?').get(id, userId);
+  if (!existing) throw new HttpError(404, 'Task not found.');
+  db.prepare('DELETE FROM planning_tasks WHERE id = ? AND user_id = ?').run(id, userId);
+  res.json({ ok: true, id });
+});
+
+/* ----------------------------- Fitness ----------------------------- */
+
+app.get('/api/fitness', (req, res) => {
+  const date = req.query.date === undefined ? todayKey() : requireDate(req.query.date);
+  res.json({
+    plan: getWeeklyPlan(req.user.id),
+    consistency: computeWorkoutConsistency(req.user.id, date),
+    date,
+  });
+});
+
+app.put('/api/fitness/plan/:weekday', (req, res) => {
+  const userId = req.user.id;
+  const weekday = Number(req.params.weekday);
+  if (!Number.isInteger(weekday) || weekday < 0 || weekday > 6) throw new HttpError(400, 'Weekday must be 0–6.');
+  const body = req.body || {};
+  const date = requireDate(body.date);
+  const name = typeof body.name === 'string' ? body.name.trim() : '';
+  if (name.length > 50) throw new HttpError(400, 'Split name must be 50 characters or fewer.');
+  if (!Array.isArray(body.exercises)) throw new HttpError(400, 'Exercises must be a list.');
+  if (body.exercises.length > 20) throw new HttpError(400, 'Keep each workout to 20 exercises or fewer.');
+
+  const seen = new Set();
+  const exercises = body.exercises.map((raw, index) => {
+    if (!raw || typeof raw !== 'object') throw new HttpError(400, `Exercise ${index + 1} is invalid.`);
+    const exName = requireString(raw.name, `Exercise ${index + 1} name`, { max: 60 });
+    const sets = requireNumber(raw.sets, `Sets for "${exName}"`, { min: 1, max: 20, integer: true });
+    let reps = raw.reps;
+    if (typeof reps === 'number') reps = String(reps);
+    if (typeof reps !== 'string' || reps.trim().length === 0) {
+      throw new HttpError(400, `Reps for "${exName}" are required.`);
+    }
+    reps = reps.trim();
+    if (reps.length > 20) throw new HttpError(400, `Reps for "${exName}" must be 20 characters or fewer.`);
+    let id = typeof raw.id === 'string' && /^[A-Za-z0-9_-]{6,64}$/.test(raw.id) ? raw.id : randomUUID();
+    if (seen.has(id)) id = randomUUID();
+    seen.add(id);
+    return { id, name: exName, sets, reps };
+  });
+
+  if (exercises.length > 0 && !name) throw new HttpError(400, 'Give this workout split a name first.');
+  if (isRestSplitName(name) && exercises.length > 0) {
+    throw new HttpError(400, 'A Rest Day split cannot have exercises. Remove them first.');
+  }
+
+  if (exercises.length === 0 && !name) {
+    db.prepare('DELETE FROM workout_plans WHERE user_id = ? AND weekday = ?').run(userId, weekday);
+  } else {
+    db.prepare(
+      `INSERT INTO workout_plans (user_id, weekday, split_name, exercises, updated_at) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(user_id, weekday) DO UPDATE SET split_name = excluded.split_name,
+         exercises = excluded.exercises, updated_at = excluded.updated_at`
+    ).run(userId, weekday, name, JSON.stringify(exercises), nowIso());
+  }
+
+  if (name || exercises.length > 0) {
+    db.prepare('UPDATE settings SET fitness_start_date = ? WHERE user_id = ? AND fitness_start_date IS NULL').run(date, userId);
+  }
+  // Clear pending session snapshots from this date on so the edited split auto-loads.
+  db.prepare(
+    `DELETE FROM workout_sessions
+     WHERE user_id = ? AND date >= ? AND completed = 0 AND skipped = 0
+       AND CAST(strftime('%w', date) AS INTEGER) = ?`
+  ).run(userId, date, weekday);
+
+  res.json({
+    plan: getWeeklyPlan(userId),
+    day: buildDay(userId, date),
+    consistency: computeWorkoutConsistency(userId, date),
+  });
+});
+
+const ENTRY_ID_PATTERN = /^[A-Za-z0-9_-]{6,64}$/;
+
+function normalizeSessionExercise(raw, index) {
+  if (!raw || typeof raw !== 'object') throw new HttpError(400, `Exercise ${index + 1} is invalid.`);
+  const name = requireString(raw.name, `Exercise ${index + 1} name`, { max: 60 });
+  const targetSets = requireNumber(raw.targetSets ?? raw.sets ?? 3, `Target sets for "${name}"`, {
+    min: 1,
+    max: 20,
+    integer: true,
+  });
+  let targetReps = raw.targetReps ?? raw.repsTarget ?? '8-12';
+  if (typeof targetReps === 'number') targetReps = String(targetReps);
+  if (typeof targetReps !== 'string') targetReps = '8-12';
+  targetReps = targetReps.trim();
+  if (!targetReps) targetReps = '8-12';
+  if (targetReps.length > 20) throw new HttpError(400, `Target reps for "${name}" must be 20 characters or fewer.`);
+  let weight = null;
+  if (raw.weight !== null && raw.weight !== undefined && raw.weight !== '') {
+    weight = Math.round(requireNumber(raw.weight, `Weight for "${name}"`, { min: 0, max: 1000 }) * 100) / 100;
+  }
+  let reps = raw.reps ?? '';
+  if (typeof reps === 'number') reps = String(reps);
+  if (typeof reps !== 'string') reps = '';
+  reps = reps.trim();
+  if (reps.length > 30) throw new HttpError(400, `Reps for "${name}" must be 30 characters or fewer.`);
+  const id = typeof raw.id === 'string' && ENTRY_ID_PATTERN.test(raw.id) ? raw.id : randomUUID();
+  const planId = typeof raw.planId === 'string' && ENTRY_ID_PATTERN.test(raw.planId) ? raw.planId : null;
+  return { id, planId, name, targetSets, targetReps, weight, reps, done: raw.done === true };
+}
+
+app.put('/api/fitness/session/:date', (req, res) => {
+  const userId = req.user.id;
+  const date = requireDate(req.params.date);
+  const body = req.body || {};
+  if (!Array.isArray(body.exercises)) throw new HttpError(400, 'Exercises must be a list.');
+  if (body.exercises.length > 30) throw new HttpError(400, 'Keep each session to 30 exercises or fewer.');
+  if (body.completed !== undefined && typeof body.completed !== 'boolean') {
+    throw new HttpError(400, 'Completed must be true or false.');
+  }
+  if (body.skipped !== undefined && typeof body.skipped !== 'boolean') {
+    throw new HttpError(400, 'Skipped must be true or false.');
+  }
+
+  const seen = new Set();
+  const exercises = body.exercises.map((raw, index) => {
+    const entry = normalizeSessionExercise(raw, index);
+    if (seen.has(entry.id)) entry.id = randomUUID();
+    seen.add(entry.id);
+    return entry;
+  });
+
+  const forceComplete = body.completed === true;
+  if (forceComplete) {
+    for (const entry of exercises) entry.done = true;
+  }
+  const allDone = exercises.length > 0 && exercises.every((entry) => entry.done);
+  const completed = forceComplete || allDone;
+  const skipped = body.skipped === true && !completed;
+
+  const existing = db
+    .prepare('SELECT split_name FROM workout_sessions WHERE user_id = ? AND date = ?')
+    .get(userId, date);
+  const planRow = db
+    .prepare('SELECT split_name FROM workout_plans WHERE user_id = ? AND weekday = ?')
+    .get(userId, weekdayForDate(date));
+  const splitName = existing?.split_name || planRow?.split_name || '';
+
+  db.prepare(
+    `INSERT INTO workout_sessions (user_id, date, split_name, exercises, completed, skipped, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(user_id, date) DO UPDATE SET split_name = excluded.split_name,
+       exercises = excluded.exercises, completed = excluded.completed, skipped = excluded.skipped,
+       updated_at = excluded.updated_at`
+  ).run(userId, date, splitName, JSON.stringify(exercises), completed ? 1 : 0, skipped ? 1 : 0, nowIso());
+
+  res.json({
+    day: buildDay(userId, date),
+    consistency: computeWorkoutConsistency(userId, date),
+  });
+});
+
+app.get('/api/fitness/progression', (req, res) => {
+  const rawName = typeof req.query.name === 'string' ? req.query.name.trim() : '';
+  const exerciseNames = listLoggedExercises(req.user.id);
+  if (!rawName) {
+    res.json({ exerciseNames, name: '', points: [] });
+    return;
+  }
+  if (rawName.length > 60) throw new HttpError(400, 'Exercise name must be 60 characters or fewer.');
+  res.json({
+    exerciseNames,
+    name: rawName,
+    points: buildExerciseProgression(req.user.id, rawName),
+  });
+});
+
+/* ---------------------------- Nutrition ---------------------------- */
+
+function normalizeFoodNumbers(body) {
+  const calories = Math.round(requireNumber(body.calories ?? 0, 'Calories', { min: 0, max: 5000 }) * 10) / 10;
+  const protein = Math.round(requireNumber(body.protein ?? 0, 'Protein', { min: 0, max: 500 }) * 10) / 10;
+  const carbs = Math.round(requireNumber(body.carbs ?? 0, 'Carbs', { min: 0, max: 800 }) * 10) / 10;
+  const fats = Math.round(requireNumber(body.fats ?? 0, 'Fats', { min: 0, max: 500 }) * 10) / 10;
+  let quantity = typeof body.quantity === 'string' ? body.quantity.trim() : '';
+  if (quantity.length > 40) throw new HttpError(400, 'Quantity must be 40 characters or fewer.');
+  return { calories, protein, carbs, fats, quantity };
+}
+
+function foodFromRow(row) {
+  return {
+    id: row.id,
+    name: row.name,
+    quantity: row.quantity || '',
+    calories: Math.round(Number(row.calories) * 10) / 10,
+    protein: Math.round(Number(row.protein) * 10) / 10,
+    carbs: Math.round(Number(row.carbs) * 10) / 10,
+    fats: Math.round(Number(row.fats) * 10) / 10,
+    source: row.source || 'manual',
+  };
+}
+
+app.post('/api/nutrition/ai-log', async (req, res, next) => {
+  try {
+    const userId = req.user.id;
+    const date = requireDate(req.body?.date);
+    const text = requireString(req.body?.text, 'Food description', { min: 2, max: 1000 });
+    const result = await estimateNutrition(text);
+    if (!result.items.length) throw new HttpError(422, 'No food items were found. Try a simpler description.');
+
+    const now = nowIso();
+    const inserted = transaction(() => {
+      const insert = db.prepare(
+        `INSERT INTO food_entries (user_id, date, name, quantity, calories, protein, carbs, fats, source, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ai', ?, ?)`
+      );
+      return result.items.map((item) => {
+        const info = insert.run(
+          userId, date, item.name.slice(0, 80), item.quantity.slice(0, 40), item.calories, item.protein,
+          item.carbs, item.fats, now, now
+        );
+        return { id: Number(info.lastInsertRowid), ...item, source: 'ai' };
+      });
+    });
+
+    res.status(201).json({
+      day: buildDay(userId, date),
+      items: inserted,
+      totals: result.totals,
+      engine: result.engine,
+      model: result.model,
+      notice: result.notice,
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.post('/api/nutrition/entries', (req, res) => {
+  const userId = req.user.id;
+  const body = req.body || {};
+  const date = requireDate(body.date);
+  const name = requireString(body.name, 'Food name', { max: 80 });
+  const macros = normalizeFoodNumbers(body);
+  const now = nowIso();
+  const result = db
+    .prepare(
+      `INSERT INTO food_entries (user_id, date, name, quantity, calories, protein, carbs, fats, source, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'manual', ?, ?)`
+    )
+    .run(userId, date, name, macros.quantity, macros.calories, macros.protein, macros.carbs, macros.fats, now, now);
+  const row = db
+    .prepare('SELECT * FROM food_entries WHERE id = ? AND user_id = ?')
+    .get(Number(result.lastInsertRowid), userId);
+  res.status(201).json({ day: buildDay(userId, date), entry: foodFromRow(row) });
+});
+
+app.put('/api/nutrition/entries/:id', (req, res) => {
+  const userId = req.user.id;
+  const id = parseId(req.params.id, 'food entry');
+  const existing = db.prepare('SELECT id FROM food_entries WHERE id = ? AND user_id = ?').get(id, userId);
+  if (!existing) throw new HttpError(404, 'Food item not found.');
+  const body = req.body || {};
+  const date = requireDate(body.date);
+  const name = requireString(body.name, 'Food name', { max: 80 });
+  const macros = normalizeFoodNumbers(body);
+  db.prepare(
+    `UPDATE food_entries SET name = ?, quantity = ?, calories = ?, protein = ?, carbs = ?, fats = ?, updated_at = ?
+     WHERE id = ? AND user_id = ?`
+  ).run(name, macros.quantity, macros.calories, macros.protein, macros.carbs, macros.fats, nowIso(), id, userId);
+  const row = db.prepare('SELECT * FROM food_entries WHERE id = ? AND user_id = ?').get(id, userId);
+  res.json({ day: buildDay(userId, date), entry: foodFromRow(row) });
+});
+
+app.delete('/api/nutrition/entries/:id', (req, res) => {
+  const userId = req.user.id;
+  const id = parseId(req.params.id, 'food entry');
+  const date = requireDate(req.query.date);
+  const existing = db.prepare('SELECT id FROM food_entries WHERE id = ? AND user_id = ?').get(id, userId);
+  if (!existing) throw new HttpError(404, 'Food item not found.');
+  db.prepare('DELETE FROM food_entries WHERE id = ? AND user_id = ?').run(id, userId);
+  res.json({ day: buildDay(userId, date) });
+});
+
+/* ---------------------------- Companion ---------------------------- */
+
+app.get('/api/companion', (req, res) => {
+  res.json({ companion: getCompanion(req.user.id) });
+});
+
+app.post('/api/companion/check-reward', (req, res) => {
+  const userId = req.user.id;
+  const date = requireDate(req.body?.date);
+  const before = buildDay(userId, date);
+  const component = (key) => before.progress.components.find((item) => item.key === key);
+  const ready =
+    before.habits.length > 0 &&
+    before.habits.every((habit) => habit.done) &&
+    Boolean(component('water')?.active && component('water')?.met) &&
+    Boolean(component('reading')?.active && component('reading')?.met);
+
+  if (!ready || before.companion.rewardedDates.includes(date)) {
+    return res.json({ day: before, awarded: false, reward: REWARD });
+  }
+
+  const awarded = transaction(() => {
+    const inserted = db
+      .prepare(
+        'INSERT OR IGNORE INTO companion_rewards (user_id, date, xp, coins, awarded_at) VALUES (?, ?, ?, ?, ?)'
+      )
+      .run(userId, date, REWARD.xp, REWARD.coins, nowIso());
+    if (inserted.changes === 0) return false;
+    db.prepare('UPDATE companion SET xp = xp + ?, coins = coins + ?, updated_at = ? WHERE user_id = ?').run(
+      REWARD.xp,
+      REWARD.coins,
+      nowIso(),
+      userId
+    );
+    return true;
+  });
+
+  res.json({ day: buildDay(userId, date), awarded, reward: REWARD });
+});
+
+app.post('/api/companion/switch', (req, res) => {
+  const userId = req.user.id;
+  const date = requireDate(req.body?.date);
+  const type = req.body?.type;
+  if (type !== 'shiba' && type !== 'chick') throw new HttpError(400, 'Companion must be a shiba or a chick.');
+  db.prepare('UPDATE settings SET companion_type = ?, updated_at = ? WHERE user_id = ?').run(type, nowIso(), userId);
+  res.json({ day: buildDay(userId, date) });
+});
+
+app.post('/api/companion/buy', (req, res) => {
+  const userId = req.user.id;
+  const date = requireDate(req.body?.date);
+  const item = findItem(req.body?.itemId);
+  if (!item) throw new HttpError(404, 'That item does not exist.');
+  const companion = getCompanion(userId);
+  if (companion.unlocked.includes(item.id)) throw new HttpError(409, 'That item is already unlocked.');
+  if (companion.coins < item.cost) throw new HttpError(400, 'Not enough coins yet. Keep going!');
+
+  transaction(() => {
+    const now = nowIso();
+    const result = db
+      .prepare('UPDATE companion SET coins = coins - ?, updated_at = ? WHERE user_id = ? AND coins >= ?')
+      .run(item.cost, now, userId, item.cost);
+    if (result.changes !== 1) throw new HttpError(400, 'Not enough coins yet. Keep going!');
+    db.prepare('INSERT INTO companion_unlocks (user_id, item_id, unlocked_at) VALUES (?, ?, ?)').run(
+      userId,
+      item.id,
+      now
+    );
+    if (item.category === 'outfit') {
+      db.prepare('UPDATE companion SET outfit = ? WHERE user_id = ?').run(item.id, userId);
+    } else if (item.category === 'haircut') {
+      db.prepare('UPDATE companion SET haircut = ? WHERE user_id = ?').run(item.id, userId);
+    } else {
+      db.prepare('UPDATE companion SET last_meal = ? WHERE user_id = ?').run(item.id, userId);
+    }
+  });
+
+  res.json({ day: buildDay(userId, date) });
+});
+
+app.post('/api/companion/equip', (req, res) => {
+  const userId = req.user.id;
+  const date = requireDate(req.body?.date);
+  const slot = req.body?.slot;
+  const itemId = req.body?.itemId ?? null;
+  if (slot !== 'outfit' && slot !== 'haircut') throw new HttpError(400, 'You can only equip outfits and haircuts.');
+  if (itemId !== null) {
+    const item = findItem(itemId);
+    if (!item || item.category !== slot) throw new HttpError(400, 'That item cannot go in this slot.');
+    const owned = db
+      .prepare('SELECT 1 AS ok FROM companion_unlocks WHERE user_id = ? AND item_id = ?')
+      .get(userId, itemId);
+    if (!owned) throw new HttpError(400, 'Unlock that item before wearing it.');
+  }
+  const column = slot === 'outfit' ? 'outfit' : 'haircut';
+  db.prepare(`UPDATE companion SET ${column} = ?, updated_at = ? WHERE user_id = ?`).run(itemId, nowIso(), userId);
+  res.json({ day: buildDay(userId, date) });
+});
+
+app.post('/api/companion/feed', (req, res) => {
+  const userId = req.user.id;
+  const date = requireDate(req.body?.date);
+  const item = findItem(req.body?.itemId);
+  if (!item || item.category !== 'meal') throw new HttpError(400, 'Choose a meal to feed your companion.');
+  const owned = db
+    .prepare('SELECT 1 AS ok FROM companion_unlocks WHERE user_id = ? AND item_id = ?')
+    .get(userId, item.id);
+  if (!owned) throw new HttpError(400, 'Unlock that meal before feeding it.');
+  db.prepare('UPDATE companion SET last_meal = ?, updated_at = ? WHERE user_id = ?').run(item.id, nowIso(), userId);
+  res.json({ day: buildDay(userId, date) });
+});
+
+/* ------------------------------ Stats ------------------------------ */
+
+app.get('/api/stats', (req, res) => {
+  const end = requireDate(req.query.end, 'end date');
+  const days = Number(req.query.days);
+  if (![7, 14, 30].includes(days)) throw new HttpError(400, 'Range must be 7, 14 or 30 days.');
+  res.json(buildStats(req.user.id, end, days));
+});
+
+app.get('/api/analytics', (req, res) => {
+  const end = requireDate(req.query.end, 'end date');
+  res.json(buildAnalytics(req.user.id, end));
+});
+
+/* --------------------------- API fallbacks ------------------------- */
+
+app.use('/api', (_req, res) => {
+  res.status(404).json({ error: 'API route not found.' });
+});
+
+/* --------------------------- Static app ---------------------------- */
+
+const distDir = join(__dirname, '..', 'dist');
+if (existsSync(distDir)) {
+  app.use(
+    express.static(distDir, {
+      index: false,
+      setHeaders(res, filePath) {
+        if (
+          filePath.endsWith('sw.js') ||
+          filePath.endsWith('manifest.json') ||
+          filePath.endsWith('manifest.webmanifest') ||
+          filePath.endsWith('index.html')
+        ) {
+          res.setHeader('Cache-Control', 'no-cache');
+        } else if (filePath.includes(`${join(distDir, 'assets')}`)) {
+          res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        }
+      },
+    })
+  );
+  app.get('*', (req, res, next) => {
+    if (req.path.startsWith('/api/')) return next();
+    res.setHeader('Cache-Control', 'no-cache');
+    return res.sendFile(join(distDir, 'index.html'));
+  });
+}
+
+/* --------------------------- Error handler ------------------------- */
+
+app.use((err, _req, res, next) => {
+  if (res.headersSent) return next(err);
+  if (err instanceof HttpError) return res.status(err.status).json({ error: err.message });
+  if (err?.type === 'entity.parse.failed') return res.status(400).json({ error: 'Invalid JSON body.' });
+  if (err?.type === 'entity.too.large') return res.status(413).json({ error: 'Request body is too large.' });
+  console.error(err);
+  return res.status(500).json({ error: 'Something went wrong on the server.' });
+});
+
+app.listen(PORT, '0.0.0.0', () => {
+  console.log(`Cadence server listening on http://0.0.0.0:${PORT}`);
+});

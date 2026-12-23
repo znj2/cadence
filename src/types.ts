@@ -1,0 +1,412 @@
+export type PageKey = 'overview' | 'planning' | 'study' | 'fitness' | 'stats';
+export type Theme = 'light' | 'dark';
+export type PlanningCategory = 'deep' | 'study' | 'fitness' | 'personal' | 'break' | 'admin';
+
+export interface User {
+  id: number;
+  username: string;
+}
+
+export interface Settings {
+  waterUnit: 'glasses' | 'ml' | null;
+  waterGoal: number | null;
+  glassMl: number;
+  readingGoal: number | null;
+  screenGoalMin: number | null;
+  studyTargetMin: number | null;
+  nutritionGoal: number | null;
+  calorieGoal: number | null;
+  proteinGoal: number | null;
+  carbsGoal: number | null;
+  fatsGoal: number | null;
+  companionType: CompanionType;
+}
+
+export type ComponentKey =
+  | 'habits'
+  | 'water'
+  | 'reading'
+  | 'sleep'
+  | 'screen'
+  | 'study'
+  | 'workout'
+  | 'nutrition';
+
+export interface ProgressComponent {
+  key: ComponentKey;
+  label: string;
+  active: boolean;
+  value: number;
+  met: boolean;
+  detail: string;
+}
+
+export interface Progress {
+  percent: number;
+  completed: number;
+  total: number;
+  components: ProgressComponent[];
+}
+
+export interface Habit {
+  id: number;
+  name: string;
+  createdDate: string;
+  done: boolean;
+}
+
+export type StudyColor = 'sage' | 'sky' | 'amber' | 'violet' | 'slate' | 'clay';
+export type StudySessionMode = 'countdown' | 'stopwatch' | 'manual';
+
+export interface StudySubject {
+  id: number;
+  name: string;
+  color: StudyColor;
+  createdAt: string;
+}
+
+export interface StudySession {
+  id: number;
+  date: string;
+  minutes: number;
+  label: string;
+  subjectId: number | null;
+  subjectName: string;
+  subjectColor: string;
+  mode: StudySessionMode;
+  createdAt: string;
+}
+
+export type CalendarEventKind = 'event' | 'deadline';
+
+export interface CalendarEvent {
+  id: number;
+  date: string;
+  title: string;
+  kind: CalendarEventKind;
+  createdAt?: string;
+}
+
+export interface PlanningTask {
+  id: number;
+  date: string;
+  title: string;
+  position: number;
+  done: boolean;
+}
+
+export interface PlanningBlock {
+  id: number;
+  date: string;
+  title: string;
+  startTime: string;
+  endTime: string;
+  category: PlanningCategory;
+  notes: string;
+}
+
+export interface Exercise {
+  id: string;
+  name: string;
+  sets: number;
+  reps: string;
+}
+
+export interface WorkoutPlan {
+  weekday: number;
+  name: string;
+  exercises: Exercise[];
+  updatedAt?: string | null;
+}
+
+export interface FoodEntry {
+  id: number;
+  name: string;
+  quantity: string;
+  calories: number;
+  protein: number;
+  carbs: number;
+  fats: number;
+  source: string;
+}
+
+export interface NutritionGoals {
+  calories: number | null;
+  protein: number | null;
+  carbs: number | null;
+  fats: number | null;
+}
+
+export interface WorkoutSessionExercise {
+  id: string;
+  planId: string | null;
+  name: string;
+  targetSets: number;
+  targetReps: string;
+  weight: number | null;
+  reps: string;
+  done: boolean;
+}
+
+export interface WorkoutSession {
+  splitName: string;
+  exercises: WorkoutSessionExercise[];
+  completed: boolean;
+  skipped: boolean;
+  hasLog: boolean;
+  scheduled: boolean;
+  planRest: boolean;
+  rest: boolean;
+  manualRest: boolean;
+  total: number;
+  doneCount: number;
+}
+
+export interface WorkoutConsistency {
+  percent: number | null;
+  completed: number;
+  skipped: number;
+  scheduled: number;
+  pending: number;
+  start: string | null;
+  end: string;
+}
+
+export interface FitnessResponse {
+  plan: WorkoutPlan[];
+  consistency: WorkoutConsistency;
+  date: string;
+}
+
+export interface SessionResponse {
+  day: DayBundle;
+  consistency: WorkoutConsistency;
+}
+
+export interface FoodEntryResponse {
+  day: DayBundle;
+  entry: FoodEntry;
+}
+
+export interface NutritionAiResponse {
+  day: DayBundle;
+  items: FoodEntry[];
+  totals: { calories: number; protein: number; carbs: number; fats: number };
+  engine: 'ai' | 'builtin';
+  model: string | null;
+  notice: string | null;
+}
+
+export interface ProgressionPoint {
+  date: string;
+  splitName: string;
+  weight: number | null;
+  reps: string;
+  totalReps: number;
+  volume: number | null;
+}
+
+export interface ProgressionResponse {
+  exerciseNames: string[];
+  name: string;
+  points: ProgressionPoint[];
+}
+
+export type CompanionType = 'shiba' | 'chick';
+export type CompanionCategory = 'meal' | 'outfit' | 'haircut';
+
+export interface CompanionItem {
+  id: string;
+  category: CompanionCategory;
+  name: string;
+  description: string;
+  cost: number;
+  icon: string;
+}
+
+export interface Companion {
+  xp: number;
+  coins: number;
+  type: CompanionType;
+  outfit: string | null;
+  haircut: string | null;
+  lastMeal: string | null;
+  unlocked: string[];
+  rewardedDates: string[];
+  level: number;
+  levelFloor: number;
+  nextLevelXp: number;
+  xpToNext: number;
+  levelProgress: number;
+  catalog: CompanionItem[];
+  reward: { xp: number; coins: number };
+}
+
+export interface DayBundle {
+  date: string;
+  settings: Settings;
+  habits: Habit[];
+  water: { actualMl: number };
+  reading: { pages: number };
+  sleep: { hours: number | null };
+  screen: { actualMin: number | null };
+  nutrition: {
+    meals: number;
+    calories: number;
+    protein: number;
+    carbs: number;
+    fats: number;
+    entries: FoodEntry[];
+    goals: NutritionGoals;
+  };
+  restDay: boolean;
+  study: { targetMin: number | null; minutes: number; sessions: StudySession[] };
+  workout: {
+    weekday: number;
+    plan: WorkoutPlan;
+    session: WorkoutSession;
+    completedExerciseIds: string[];
+    checkedCount: number;
+    totalExercises: number;
+  };
+  blocks: PlanningBlock[];
+  progress: Progress;
+  companion: Companion;
+}
+
+export interface DayResponse {
+  day: DayBundle;
+}
+
+export interface DailyStat {
+  date: string;
+  percent: number;
+  completed: number;
+  total: number;
+  components: Record<ComponentKey, { active: boolean; value: number; met: boolean }>;
+  habitsDone: number;
+  habitsTotal: number;
+  waterMl: number;
+  waterGoalMl: number | null;
+  readingPages: number;
+  readingGoal: number | null;
+  sleepHours: number | null;
+  screenMin: number | null;
+  screenGoalMin: number | null;
+  studyMinutes: number;
+  studyTargetMin: number | null;
+  nutritionMeals: number;
+  nutritionGoal: number | null;
+  restDay: boolean;
+  workoutExercises: number;
+  workoutChecked: number;
+  workoutName: string;
+  blocksCount: number;
+  bonusClaimed: boolean;
+}
+
+export interface HabitStat {
+  id: number;
+  name: string;
+  doneDays: number;
+  eligibleDays: number;
+}
+
+export interface StatsResponse {
+  start: string;
+  end: string;
+  days: number;
+  daily: DailyStat[];
+  habitStats: HabitStat[];
+}
+
+export interface HeatmapCell {
+  date: string;
+  percent: number | null;
+  completed: number;
+  total: number;
+  hasData: boolean;
+  future: boolean;
+}
+
+export interface HeatmapWeek {
+  start: string;
+  days: HeatmapCell[];
+}
+
+export interface SubjectBreakdown {
+  key: string;
+  name: string;
+  color: StudyColor;
+  minutes: number;
+  sessions: number;
+  percent: number;
+}
+
+export interface StudyWindow {
+  start: string | null;
+  end: string | null;
+  totalMinutes: number;
+  sessions: number;
+  subjects: SubjectBreakdown[];
+}
+
+export interface TrendPoint {
+  date: string;
+  sleepHours: number | null;
+  screenMin: number | null;
+  screenGoalMin: number | null;
+  waterMl: number;
+  waterGoalMl: number | null;
+  calories: number;
+  protein: number;
+  carbs: number;
+  fats: number;
+  calorieGoal: number | null;
+  proteinGoal: number | null;
+  carbsGoal: number | null;
+  fatsGoal: number | null;
+  hasFood: boolean;
+  studyMinutes: number;
+}
+
+export interface TrendWeekly {
+  start: string;
+  end: string;
+  sleepAvg: number | null;
+  sleepDays: number;
+  screenAvg: number | null;
+  screenDays: number;
+  waterAvg: number | null;
+  waterDays: number;
+  caloriesAvg: number | null;
+  calorieDays: number;
+  proteinAvg: number | null;
+  proteinDays: number;
+}
+
+export interface AnalyticsResponse {
+  end: string;
+  heatmap: {
+    start: string;
+    end: string;
+    today: string;
+    weeks: HeatmapWeek[];
+    hasAnyData: boolean;
+  };
+  study: {
+    week: StudyWindow;
+    month: StudyWindow;
+    allTime: StudyWindow;
+  };
+  trends: {
+    start: string;
+    end: string;
+    points: TrendPoint[];
+    weekly: TrendWeekly;
+  };
+  fitness: {
+    consistency: WorkoutConsistency;
+    exerciseNames: string[];
+  };
+}

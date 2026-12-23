@@ -1,0 +1,27 @@
+# Render Blueprint for Cadence.
+# A persistent disk needs a paid web service (Starter or higher).
+services:
+  - type: web
+    name: cadence-os
+    runtime: node
+    plan: starter
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: 24.22.1
+      - key: NODE_ENV
+        value: production
+      - key: DATA_DIR
+        value: /var/data
+      - key: BASETEN_API_KEY
+        sync: false
+      - key: BASETEN_MODEL_ID
+        value: zai-org/GLM-5.3
+      - key: BASETEN_API_URL
+        value: https://inference.baseten.co/v1
+    disk:
+      name: cadence-data
+      mountPath: /var/data
+      sizeGB: 1

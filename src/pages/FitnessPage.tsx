@@ -1,0 +1,1769 @@
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import {
+  Apple,
+  ArrowLeftRight,
+  Check,
+  Dumbbell,
+  Flame,
+  Leaf,
+  Loader2,
+  Pencil,
+  Plus,
+  RotateCw,
+  SlidersHorizontal,
+  Sparkles,
+  Target,
+  Trash2,
+  UtensilsCrossed,
+} from 'lucide-react';
+import { api, errorMessage } from '../api';
+import { GoalModals } from '../components/GoalModals';
+import { Modal } from '../components/Modal';
+import { useToast } from '../components/Toast';
+import {
+  formatMediumDate,
+  formatNum,
+  isToday,
+  WEEKDAY_LONG,
+  WEEKDAY_ORDER,
+  WEEKDAY_SHORT,
+  weekdayOf,
+} from '../lib/date';
+import type {
+  DayBundle,
+  Exercise,
+  FitnessResponse,
+  FoodEntry,
+  FoodEntryResponse,
+  NutritionAiResponse,
+  SessionResponse,
+  WorkoutConsistency,
+  WorkoutPlan,
+  WorkoutSessionExercise,
+} from '../types';
+
+interface FitnessPageProps {
+  day: DayBundle;
+  selectedDate: string;
+  onDayUpdate: (day: DayBundle) => void;
+}
+
+const SPLIT_PRESETS = ['Upper', 'Lower', 'Push', 'Pull', 'Full Body', 'Rest Day'];
+
+const EXERCISE_SUGGESTIONS = [
+  'Bench Press',
+  'Incline Dumbbell Press',
+  'Push-ups',
+  'Overhead Press',
+  'Lateral Raises',
+  'Pull-ups',
+  'Lat Pulldown',
+  'Barbell Row',
+  'Bicep Curls',
+  'Tricep Pushdowns',
+  'Squats',
+  'Deadlifts',
+  'Leg Press',
+  'Lunges',
+  'Leg Curls',
+  'Calf Raises',
+  'Plank',
+  'Running',
+  'Cycling',
+  'Rowing',
+];
+
+function makeId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+  return `ex_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function isRestName(name: string): boolean {
+  const clean = name.trim().toLowerCase().replace(/\s+/g, ' ');
+  return clean === 'rest' || clean === 'rest day';
+}
+
+function macroPercent(value: number, goal: number | null): number {
+  if (!goal || goal <= 0) return 0;
+  return Math.min(100, Math.max(0, (value / goal) * 100));
+}
+
+interface FoodModalProps {
+  date: string;
+  entry: FoodEntry | null;
+  onClose: () => void;
+  onSaved: (day: DayBundle) => void;
+}
+
+function FoodEntryModal({ date, entry, onClose, onSaved }: FoodModalProps) {
+  const { notify } = useToast();
+  const [name, setName] = useState(entry?.name ?? '');
+  const [quantity, setQuantity] = useState(entry?.quantity ?? '');
+  const [calories, setCalories] = useState(entry ? String(entry.calories) : '');
+  const [protein, setProtein] = useState(entry ? String(entry.protein) : '');
+  const [carbs, setCarbs] = useState(entry ? String(entry.carbs) : '');
+  const [fats, setFats] = useState(entry ? String(entry.fats) : '');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    const cleanName = name.trim();
+    if (!cleanName) {
+      setError('Enter the food name.');
+      return;
+    }
+    if (cleanName.length > 80) {
+      setError('Food name must be 80 characters or fewer.');
+      return;
+    }
+    const readNumber = (raw: string, label: string, max: number) => {
+      if (raw.trim() === '') return 0;
+      const number = Number(raw);
+      if (!Number.isFinite(number) || number < 0 || number > max) {
+        throw new Error(`${label} must be between 0 and ${max}.`);
+      }
+      return Math.round(number * 10) / 10;
+    };
+    let payload: { name: string; quantity: string; calories: number; protein: number; carbs: number; fats: number };
+    try {
+      payload = {
+        name: cleanName,
+        quantity: quantity.trim(),
+        calories: readNumber(calories, 'Calories', 5000),
+        protein: readNumber(protein, 'Protein', 500),
+        carbs: readNumber(carbs, 'Carbs', 800),
+        fats: readNumber(fats, 'Fats', 500),
+      };
+    } catch (validationError) {
+      setError(errorMessage(validationError));
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const response = entry
+        ? await api<FoodEntryResponse>(`/api/nutrition/entries/${entry.id}`, {
+            method: 'PUT',
+            body: { date, ...payload },
+          })
+        : await api<FoodEntryResponse>('/api/nutrition/entries', {
+            method: 'POST',
+            body: { date, ...payload },
+          });
+      onSaved(response.day);
+      notify(entry ? `${payload.name} updated.` : `${payload.name} added.`, 'success');
+      onClose();
+    } catch (saveError) {
+      setError(errorMessage(saveError));
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal
+      open
+      title={entry ? 'Edit food item' : 'Add food item'}
+      description={entry ? 'Adjust the estimate or name. Totals and progress bars update right away.' : 'Add a food or drink by hand.'}
+      onClose={onClose}
+      size="md"
+    >
+      <form className="form-stack" onSubmit={handleSubmit} noValidate>
+        <div className="field-row">
+          <label className="field">
+            <span className="field-label">Food name</span>
+            <span className="input-wrap">
+              <input
+                type="text"
+                value={name}
+                maxLength={80}
+                placeholder="e.g. Greek yogurt"
+                onChange={(event) => {
+                  setName(event.target.value);
+                  if (error) setError(null);
+                }}
+                autoFocus
+              />
+            </span>
+          </label>
+          <label className="field">
+            <span className="field-label">
+              Quantity <span className="field-optional">Optional</span>
+            </span>
+            <span className="input-wrap">
+              <input
+                type="text"
+                value={quantity}
+                maxLength={40}
+                placeholder="e.g. 1 cup"
+                onChange={(event) => {
+                  setQuantity(event.target.value);
+                  if (error) setError(null);
+                }}
+              />
+            </span>
+          </label>
+        </div>
+        <div className="field-row">
+          <label className="field">
+            <span className="field-label">Calories</span>
+            <span className="input-wrap">
+              <input
+                type="number"
+                inputMode="decimal"
+                min={0}
+                max={5000}
+                step={1}
+                value={calories}
+                placeholder="0"
+                onChange={(event) => {
+                  setCalories(event.target.value);
+                  if (error) setError(null);
+                }}
+              />
+              <span className="input-suffix">kcal</span>
+            </span>
+          </label>
+          <label className="field">
+            <span className="field-label">Protein</span>
+            <span className="input-wrap">
+              <input
+                type="number"
+                inputMode="decimal"
+                min={0}
+                max={500}
+                step={0.1}
+                value={protein}
+                placeholder="0"
+                onChange={(event) => {
+                  setProtein(event.target.value);
+                  if (error) setError(null);
+                }}
+              />
+              <span className="input-suffix">g</span>
+            </span>
+          </label>
+        </div>
+        <div className="field-row">
+          <label className="field">
+            <span className="field-label">Carbs</span>
+            <span className="input-wrap">
+              <input
+                type="number"
+                inputMode="decimal"
+                min={0}
+                max={800}
+                step={0.1}
+                value={carbs}
+                placeholder="0"
+                onChange={(event) => {
+                  setCarbs(event.target.value);
+                  if (error) setError(null);
+                }}
+              />
+              <span className="input-suffix">g</span>
+            </span>
+          </label>
+          <label className="field">
+            <span className="field-label">Fats</span>
+            <span className="input-wrap">
+              <input
+                type="number"
+                inputMode="decimal"
+                min={0}
+                max={500}
+                step={0.1}
+                value={fats}
+                placeholder="0"
+                onChange={(event) => {
+                  setFats(event.target.value);
+                  if (error) setError(null);
+                }}
+              />
+              <span className="input-suffix">g</span>
+            </span>
+          </label>
+        </div>
+        {error && (
+          <div className="form-error" role="alert">
+            {error}
+          </div>
+        )}
+        <div className="modal-actions">
+          <div />
+          <div className="modal-actions-right">
+            <button type="button" className="btn btn-secondary" onClick={onClose} disabled={busy}>
+              Cancel
+            </button>
+            <button type="submit" className="btn btn-primary" disabled={busy}>
+              {busy && <Loader2 size={15} className="spin" aria-hidden="true" />}
+              {entry ? 'Save changes' : 'Add item'}
+            </button>
+          </div>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+export function FitnessPage({ day, selectedDate, onDayUpdate }: FitnessPageProps) {
+  const { notify } = useToast();
+  const selectedWeekday = weekdayOf(selectedDate);
+  const session = day.workout.session;
+  const planEditorRef = useRef<HTMLDivElement>(null);
+
+  /* ------------------------------ Weekly split ----------------------------- */
+  const [plan, setPlan] = useState<WorkoutPlan[] | null>(null);
+  const [consistency, setConsistency] = useState<WorkoutConsistency | null>(null);
+  const [planLoading, setPlanLoading] = useState(true);
+  const [planError, setPlanError] = useState<string | null>(null);
+  const [editingWeekday, setEditingWeekday] = useState(selectedWeekday);
+  const [nameDraft, setNameDraft] = useState('');
+  const [splitError, setSplitError] = useState<string | null>(null);
+  const [exName, setExName] = useState('');
+  const [exSets, setExSets] = useState('3');
+  const [exReps, setExReps] = useState('8-12');
+  const [planBusy, setPlanBusy] = useState<string | null>(null);
+
+  async function loadFitness() {
+    setPlanLoading(true);
+    setPlanError(null);
+    try {
+      const response = await api<FitnessResponse>(`/api/fitness?date=${selectedDate}`);
+      setPlan(response.plan);
+      setConsistency(response.consistency);
+    } catch (loadError) {
+      setPlanError(errorMessage(loadError));
+    } finally {
+      setPlanLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    void loadFitness();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedDate]);
+
+  // A rest toggle from Overview also changes adherence, so refresh it quietly.
+  useEffect(() => {
+    let cancelled = false;
+    api<FitnessResponse>(`/api/fitness?date=${selectedDate}`)
+      .then((response) => {
+        if (!cancelled) setConsistency(response.consistency);
+      })
+      .catch(() => {
+        // Keep the last known consistency if this quiet refresh fails.
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedDate, day.restDay]);
+
+  useEffect(() => {
+    setEditingWeekday(selectedWeekday);
+    setSplitError(null);
+  }, [selectedWeekday]);
+
+  const currentPlan = useMemo<WorkoutPlan>(() => {
+    return (
+      plan?.find((entry) => entry.weekday === editingWeekday) ?? {
+        weekday: editingWeekday,
+        name: '',
+        exercises: [],
+      }
+    );
+  }, [plan, editingWeekday]);
+
+  useEffect(() => {
+    setNameDraft(currentPlan.name);
+    setSplitError(null);
+  }, [currentPlan.name, editingWeekday]);
+
+  const plannedDays = plan ? plan.filter((entry) => entry.name.trim() || entry.exercises.length > 0).length : 0;
+  const exercises = currentPlan.exercises;
+  const planRestName = isRestName(currentPlan.name);
+
+  async function savePlan(
+    weekday: number,
+    name: string,
+    nextExercises: Exercise[],
+    key: string,
+    successMessage?: string
+  ): Promise<boolean> {
+    if (planBusy) return false;
+    setPlanBusy(key);
+    setSplitError(null);
+    try {
+      const response = await api<{ plan: WorkoutPlan[]; day: DayBundle; consistency: WorkoutConsistency }>(
+        `/api/fitness/plan/${weekday}`,
+        {
+          method: 'PUT',
+          body: { date: selectedDate, name, exercises: nextExercises },
+        }
+      );
+      setPlan(response.plan);
+      setConsistency(response.consistency);
+      onDayUpdate(response.day);
+      if (successMessage) notify(successMessage, 'success');
+      return true;
+    } catch (saveError) {
+      setSplitError(errorMessage(saveError));
+      return false;
+    } finally {
+      setPlanBusy(null);
+    }
+  }
+
+  function handleSaveName(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const name = nameDraft.trim();
+    if (name === currentPlan.name) return;
+    if (isRestName(name) && currentPlan.exercises.length > 0) {
+      setSplitError('A Rest Day split cannot have exercises. Remove them first.');
+      return;
+    }
+    void savePlan(editingWeekday, name, currentPlan.exercises, 'name', 'Split name saved.');
+  }
+
+  function applyPreset(preset: string) {
+    setNameDraft(preset);
+    if (isRestName(preset) && currentPlan.exercises.length > 0) {
+      setSplitError('A Rest Day split cannot have exercises. Remove them first, then save the name.');
+    } else {
+      setSplitError(null);
+    }
+  }
+
+  function handleAddExercise(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (planBusy) return;
+    const name = nameDraft.trim();
+    const exerciseName = exName.trim();
+    if (!name) {
+      setSplitError('Give this day a split name before adding exercises.');
+      return;
+    }
+    if (isRestName(name)) {
+      setSplitError('A Rest Day split cannot have exercises. Choose another split name first.');
+      return;
+    }
+    if (!exerciseName) {
+      setSplitError('Enter an exercise name.');
+      return;
+    }
+    const sets = Number(exSets);
+    if (!Number.isInteger(sets) || sets < 1 || sets > 20) {
+      setSplitError('Sets must be a whole number between 1 and 20.');
+      return;
+    }
+    const reps = exReps.trim();
+    if (!reps || reps.length > 20) {
+      setSplitError('Enter target reps (for example 8-12 or 10).');
+      return;
+    }
+    const nextExercises: Exercise[] = [
+      ...currentPlan.exercises,
+      { id: makeId(), name: exerciseName.slice(0, 60), sets, reps },
+    ];
+    void savePlan(editingWeekday, name, nextExercises, 'add', 'Exercise added to your split.').then((saved) => {
+      if (saved) {
+        setExName('');
+        setExSets('3');
+        setExReps('8-12');
+      }
+    });
+  }
+
+  function deleteExercise(id: string) {
+    if (planBusy) return;
+    const nextExercises = currentPlan.exercises.filter((exercise) => exercise.id !== id);
+    void savePlan(editingWeekday, currentPlan.name, nextExercises, 'delete', 'Exercise removed.');
+  }
+
+  function clearSplit() {
+    if (planBusy) return;
+    void savePlan(editingWeekday, '', [], 'clear', 'Split removed.');
+  }
+
+  function openPlannedDay() {
+    setEditingWeekday(selectedWeekday);
+    window.setTimeout(() => {
+      planEditorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 30);
+  }
+
+  /* ------------------------------ Daily session ---------------------------- */
+  const initialEntries = () => session.exercises.map((entry) => ({ ...entry }));
+  const [entries, setEntries] = useState<WorkoutSessionExercise[]>(initialEntries);
+  const entriesRef = useRef<WorkoutSessionExercise[]>(entries);
+  const lastSentRef = useRef<string>(JSON.stringify(entries));
+  const queueRef = useRef<Promise<void>>(Promise.resolve());
+  const pendingRef = useRef(0);
+  const [saving, setSaving] = useState(false);
+  const [restBusy, setRestBusy] = useState(false);
+  const [swapIndex, setSwapIndex] = useState<number | null>(null);
+  const [swapName, setSwapName] = useState('');
+  const [swapError, setSwapError] = useState<string | null>(null);
+  const [swapBusy, setSwapBusy] = useState(false);
+  const [addOpen, setAddOpen] = useState(false);
+  const [addName, setAddName] = useState('');
+  const [addSets, setAddSets] = useState('3');
+  const [addReps, setAddReps] = useState('8-12');
+  const [addError, setAddError] = useState<string | null>(null);
+  const [addBusy, setAddBusy] = useState(false);
+
+  const sessionKey = `${selectedDate}|${session.splitName}|${session.planRest ? 'rest' : 'work'}|${session.exercises
+    .map((entry) => `${entry.id}:${entry.name}:${entry.targetSets}:${entry.targetReps}`)
+    .join('|')}`;
+
+  useEffect(() => {
+    const next = session.exercises.map((entry) => ({ ...entry }));
+    entriesRef.current = next;
+    lastSentRef.current = JSON.stringify(next);
+    setEntries(next);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionKey]);
+
+  function applyEntries(next: WorkoutSessionExercise[]) {
+    entriesRef.current = next;
+    setEntries(next);
+  }
+
+  function updateEntry(index: number, patch: Partial<WorkoutSessionExercise>) {
+    const next = entriesRef.current.map((entry, entryIndex) =>
+      entryIndex === index ? { ...entry, ...patch } : entry
+    );
+    applyEntries(next);
+  }
+
+  function persistSession(
+    nextEntries: WorkoutSessionExercise[],
+    options: { completed?: boolean; skipped?: boolean; message?: string } = {}
+  ): Promise<boolean> {
+    applyEntries(nextEntries);
+    lastSentRef.current = JSON.stringify(nextEntries);
+    const payload = {
+      exercises: nextEntries,
+      ...(options.completed !== undefined ? { completed: options.completed } : {}),
+      ...(options.skipped !== undefined ? { skipped: options.skipped } : {}),
+    };
+    const run = async (): Promise<boolean> => {
+      pendingRef.current += 1;
+      setSaving(true);
+      try {
+        const response = await api<SessionResponse>(`/api/fitness/session/${selectedDate}`, {
+          method: 'PUT',
+          body: payload,
+        });
+        setConsistency(response.consistency);
+        onDayUpdate(response.day);
+        if (options.message) notify(options.message, 'success');
+        return true;
+      } catch (saveError) {
+        notify(errorMessage(saveError), 'error');
+        try {
+          const fresh = await api<{ day: DayBundle }>(`/api/day/${selectedDate}`);
+          onDayUpdate(fresh.day);
+          const freshEntries = fresh.day.workout.session.exercises.map((entry) => ({ ...entry }));
+          entriesRef.current = freshEntries;
+          lastSentRef.current = JSON.stringify(freshEntries);
+          setEntries(freshEntries);
+        } catch {
+          // The next day refresh will bring the server state back.
+        }
+        return false;
+      } finally {
+        pendingRef.current = Math.max(0, pendingRef.current - 1);
+        if (pendingRef.current === 0) setSaving(false);
+      }
+    };
+    const result = queueRef.current.then(run, run);
+    queueRef.current = result.then(
+      () => undefined,
+      () => undefined
+    );
+    return result;
+  }
+
+  function persistIfChanged() {
+    const next = entriesRef.current;
+    if (JSON.stringify(next) === lastSentRef.current) return;
+    void persistSession(next);
+  }
+
+  function toggleDone(index: number) {
+    const next = entriesRef.current.map((entry, entryIndex) =>
+      entryIndex === index ? { ...entry, done: !entry.done } : entry
+    );
+    void persistSession(next);
+  }
+
+  function markComplete() {
+    const next = entriesRef.current.map((entry) => ({ ...entry, done: true }));
+    void persistSession(next, { completed: true, message: 'Session marked complete.' });
+  }
+
+  function reopenSession() {
+    const next = entriesRef.current.map((entry) => ({ ...entry, done: false }));
+    void persistSession(next, { completed: false, skipped: false, message: 'Session reopened.' });
+  }
+
+  function skipSession() {
+    void persistSession(entriesRef.current, { completed: false, skipped: true, message: 'Session marked skipped.' });
+  }
+
+  function undoSkip() {
+    void persistSession(entriesRef.current, { skipped: false });
+  }
+
+  async function toggleRest(restDay: boolean) {
+    if (restBusy) return;
+    setRestBusy(true);
+    try {
+      const response = await api<{ day: DayBundle; consistency?: WorkoutConsistency }>(
+        `/api/day/${selectedDate}/rest`,
+        { method: 'PUT', body: { restDay } }
+      );
+      if (response.consistency) setConsistency(response.consistency);
+      onDayUpdate(response.day);
+    } catch (restError) {
+      notify(errorMessage(restError), 'error');
+    } finally {
+      setRestBusy(false);
+    }
+  }
+
+  function openSwap(index: number) {
+    setSwapIndex(index);
+    setSwapName(entriesRef.current[index]?.name ?? '');
+    setSwapError(null);
+  }
+
+  async function handleSwapSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (swapBusy || swapIndex === null) return;
+    const clean = swapName.trim();
+    if (!clean) {
+      setSwapError('Enter the replacement exercise name.');
+      return;
+    }
+    if (clean.length > 60) {
+      setSwapError('Exercise name must be 60 characters or fewer.');
+      return;
+    }
+    const next = entriesRef.current.map((entry, index) => (index === swapIndex ? { ...entry, name: clean } : entry));
+    setSwapBusy(true);
+    setSwapError(null);
+    const ok = await persistSession(next, { message: `Swapped to ${clean}.` });
+    setSwapBusy(false);
+    if (ok) {
+      setSwapIndex(null);
+      setSwapName('');
+    }
+  }
+
+  function openAdd() {
+    setAddName('');
+    setAddSets('3');
+    setAddReps('8-12');
+    setAddError(null);
+    setAddOpen(true);
+  }
+
+  async function handleAddSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (addBusy) return;
+    const clean = addName.trim();
+    if (!clean) {
+      setAddError('Enter an exercise name.');
+      return;
+    }
+    if (clean.length > 60) {
+      setAddError('Exercise name must be 60 characters or fewer.');
+      return;
+    }
+    const sets = Number(addSets);
+    if (!Number.isInteger(sets) || sets < 1 || sets > 20) {
+      setAddError('Sets must be a whole number between 1 and 20.');
+      return;
+    }
+    const reps = addReps.trim();
+    if (!reps || reps.length > 20) {
+      setAddError('Enter target reps (for example 8-12).');
+      return;
+    }
+    const extra: WorkoutSessionExercise = {
+      id: makeId(),
+      planId: null,
+      name: clean,
+      targetSets: sets,
+      targetReps: reps,
+      weight: null,
+      reps: '',
+      done: false,
+    };
+    setAddBusy(true);
+    setAddError(null);
+    const ok = await persistSession([...entriesRef.current, extra], { message: `${clean} added to this session.` });
+    setAddBusy(false);
+    if (ok) setAddOpen(false);
+  }
+
+  function removeEntry(index: number) {
+    const target = entriesRef.current[index];
+    if (!target || target.planId !== null) return;
+    const next = entriesRef.current.filter((_, entryIndex) => entryIndex !== index);
+    void persistSession(next, { message: `${target.name} removed from this session.` });
+  }
+
+  const isRest = session.rest;
+  const allDone = entries.length > 0 && entries.every((entry) => entry.done);
+  const skipped = session.skipped && !allDone;
+  const liveDone = entries.filter((entry) => entry.done).length;
+  const sessionTitle = session.splitName.trim() || 'Workout';
+
+  /* -------------------------------- Nutrition ------------------------------ */
+  const nutrition = day.nutrition;
+  const goals = nutrition.goals;
+  const hasNutritionGoal = goals.calories !== null || goals.protein !== null || goals.carbs !== null || goals.fats !== null;
+  const [goalEditor, setGoalEditor] = useState(false);
+  const [agentText, setAgentText] = useState('');
+  const [agentBusy, setAgentBusy] = useState(false);
+  const [agentResult, setAgentResult] = useState<{
+    engine: 'ai' | 'builtin';
+    count: number;
+    calories: number;
+    protein: number;
+    notice: string | null;
+  } | null>(null);
+  const [foodBusy, setFoodBusy] = useState<string | null>(null);
+  const [foodModal, setFoodModal] = useState<{ entry: FoodEntry | null } | null>(null);
+
+  async function handleAgentSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (agentBusy) return;
+    const text = agentText.trim();
+    if (text.length < 2) {
+      notify('Describe what you ate first.', 'error');
+      return;
+    }
+    setAgentBusy(true);
+    try {
+      const response = await api<NutritionAiResponse>('/api/nutrition/ai-log', {
+        method: 'POST',
+        body: { date: selectedDate, text },
+      });
+      onDayUpdate(response.day);
+      setAgentText('');
+      setAgentResult({
+        engine: response.engine,
+        count: response.items.length,
+        calories: response.totals.calories,
+        protein: response.totals.protein,
+        notice: response.notice,
+      });
+      notify(
+        `Logged ${response.items.length} ${response.items.length === 1 ? 'item' : 'items'} · ${Math.round(
+          response.totals.calories
+        )} kcal and ${formatNum(response.totals.protein, 1)}g protein.`,
+        'success'
+      );
+    } catch (agentError) {
+      notify(errorMessage(agentError), 'error');
+    } finally {
+      setAgentBusy(false);
+    }
+  }
+
+  async function deleteFood(entry: FoodEntry) {
+    if (foodBusy) return;
+    setFoodBusy(`delete-${entry.id}`);
+    try {
+      const response = await api<{ day: DayBundle }>(`/api/nutrition/entries/${entry.id}?date=${selectedDate}`, {
+        method: 'DELETE',
+      });
+      onDayUpdate(response.day);
+      notify(`${entry.name} removed.`, 'success');
+    } catch (deleteError) {
+      notify(errorMessage(deleteError), 'error');
+    } finally {
+      setFoodBusy(null);
+    }
+  }
+
+  const macroRows = [
+    { key: 'calories', label: 'Calories', value: nutrition.calories, goal: goals.calories, unit: 'kcal', primary: true },
+    { key: 'protein', label: 'Protein', value: nutrition.protein, goal: goals.protein, unit: 'g', primary: true },
+    { key: 'carbs', label: 'Carbs', value: nutrition.carbs, goal: goals.carbs, unit: 'g', primary: false },
+    { key: 'fats', label: 'Fats', value: nutrition.fats, goal: goals.fats, unit: 'g', primary: false },
+  ].filter((row) => row.goal !== null);
+
+  const sessionValue = isRest
+    ? 'Rest'
+    : allDone
+      ? 'Done'
+      : skipped
+        ? 'Skipped'
+        : entries.length > 0
+          ? `${liveDone}/${entries.length}`
+          : '—';
+
+  return (
+    <div className="page fitness-page">
+      <div className="page-heading">
+        <div>
+          <p className="eyebrow">Fitness &amp; nutrition</p>
+          <h1 className="page-title">Train with intention. Eat with clarity.</h1>
+          <p className="page-subtitle">
+            Build a weekly split that repeats each week. Log today&apos;s sets as you train, then describe meals in
+            plain English and let the nutrition agent do the estimating.
+          </p>
+        </div>
+        <div className="page-stats">
+          <div className="page-stat">
+            <span className="page-stat-value">{consistency?.percent !== null && consistency ? `${consistency.percent}%` : '—'}</span>
+            <span className="page-stat-label">split consistency</span>
+          </div>
+          <div className="page-stat">
+            <span className="page-stat-value">
+              {consistency ? `${consistency.completed} / ${consistency.skipped}` : '— / —'}
+            </span>
+            <span className="page-stat-label">done / skipped</span>
+          </div>
+          <div className="page-stat">
+            <span className="page-stat-value">{sessionValue}</span>
+            <span className="page-stat-label">{isToday(selectedDate) ? 'today' : 'selected day'}</span>
+          </div>
+          <div className="page-stat">
+            <span className="page-stat-value">{Math.round(nutrition.calories)}</span>
+            <span className="page-stat-label">
+              kcal{goals.calories !== null ? ` / ${goals.calories}` : ' logged'}
+            </span>
+          </div>
+        </div>
+      </div>
+
+      <section className="card fit-session-card" aria-labelledby="session-title">
+        <div className="card-head">
+          <div className="card-title-wrap">
+            <span className="card-icon" aria-hidden="true">
+              <Dumbbell size={17} />
+            </span>
+            <div>
+              <h2 id="session-title" className="card-title">
+                {isRest ? 'Rest day' : `${sessionTitle} · session log`}
+              </h2>
+              <p className="card-sub">
+                {formatMediumDate(selectedDate)}
+                {isToday(selectedDate) ? ' · Today' : ''} · {WEEKDAY_LONG[day.workout.weekday]}
+              </p>
+            </div>
+          </div>
+          {!isRest && entries.length > 0 && (
+            <span className={`status-pill ${allDone ? 'is-met' : skipped ? 'is-miss' : ''}`}>
+              {allDone ? (
+                <>
+                  <Check size={12} strokeWidth={2.8} aria-hidden="true" />
+                  Completed
+                </>
+              ) : skipped ? (
+                'Skipped'
+              ) : (
+                `${liveDone}/${entries.length} done`
+              )}
+            </span>
+          )}
+        </div>
+
+        {isRest ? (
+          <div className="fit-rest">
+            <span className="fit-rest-icon" aria-hidden="true">
+              <Leaf size={22} />
+            </span>
+            <div className="fit-rest-copy">
+              <p className="fit-rest-title">Recovery is on the schedule</p>
+              <p className="fit-rest-text">
+                {session.planRest
+                  ? 'Rest Day is part of your weekly split. It counts as complete toward the day.'
+                  : 'You marked this day as rest. It counts as complete toward the day.'}
+              </p>
+            </div>
+            {!session.planRest && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => void toggleRest(false)}
+                disabled={restBusy}
+              >
+                {restBusy && <Loader2 size={14} className="spin" aria-hidden="true" />}
+                Switch to workout
+              </button>
+            )}
+          </div>
+        ) : entries.length === 0 ? (
+          <div className="card-empty fit-session-empty">
+            <span className="empty-icon" aria-hidden="true">
+              <Dumbbell size={22} />
+            </span>
+            <p className="empty-title">No split planned for {WEEKDAY_LONG[day.workout.weekday]}</p>
+            <p className="empty-text">
+              Add exercises to this weekday in your weekly split and they will load here automatically. You can also
+              make today a rest day.
+            </p>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={openPlannedDay}>
+              Plan {WEEKDAY_SHORT[selectedWeekday]} split
+            </button>
+          </div>
+        ) : (
+          <div className="fit-table-wrap">
+            <table className="fit-table">
+              <thead>
+                <tr>
+                  <th scope="col">Exercise</th>
+                  <th scope="col">Target</th>
+                  <th scope="col">
+                    Weight <span className="fit-th-unit">kg</span>
+                  </th>
+                  <th scope="col">Reps per set</th>
+                  <th scope="col" className="fit-th-done">
+                    Done
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {entries.map((entry, index) => (
+                  <tr key={entry.id} className={entry.done ? 'is-done' : ''}>
+                    <td>
+                      <div className="fit-ex-name">
+                        {entry.name}
+                        {entry.planId === null && <span className="fit-tag">Added today</span>}
+                      </div>
+                      <div className="fit-ex-actions">
+                        <button type="button" className="link-btn" onClick={() => openSwap(index)}>
+                          <ArrowLeftRight size={12} aria-hidden="true" />
+                          Swap
+                        </button>
+                        {entry.planId === null && (
+                          <button type="button" className="link-btn link-danger" onClick={() => removeEntry(index)}>
+                            <Trash2 size={12} aria-hidden="true" />
+                            Remove
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                    <td>
+                      <span className="fit-target">
+                        {entry.targetSets} × {entry.targetReps}
+                      </span>
+                    </td>
+                    <td>
+                      <input
+                        className="fit-cell-input"
+                        type="number"
+                        inputMode="decimal"
+                        min={0}
+                        max={1000}
+                        step={0.5}
+                        placeholder="0"
+                        aria-label={`Weight in kilograms for ${entry.name}`}
+                        value={entry.weight ?? ''}
+                        onChange={(event) => {
+                          const raw = event.target.value;
+                          const parsed = raw === '' ? null : Number(raw);
+                          updateEntry(index, {
+                            weight: parsed === null || !Number.isFinite(parsed) ? null : Math.max(0, parsed),
+                          });
+                        }}
+                        onBlur={persistIfChanged}
+                      />
+                    </td>
+                    <td>
+                      <input
+                        className="fit-cell-input fit-cell-reps"
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={30}
+                        placeholder="12, 12, 9"
+                        aria-label={`Reps per set for ${entry.name}`}
+                        value={entry.reps}
+                        onChange={(event) => updateEntry(index, { reps: event.target.value })}
+                        onBlur={persistIfChanged}
+                      />
+                    </td>
+                    <td className="fit-td-done">
+                      <button
+                        type="button"
+                        role="checkbox"
+                        aria-checked={entry.done}
+                        aria-label={`Mark ${entry.name} done`}
+                        className={`fit-check ${entry.done ? 'is-checked' : ''}`}
+                        onClick={() => toggleDone(index)}
+                      >
+                        {entry.done && <Check size={14} strokeWidth={3} aria-hidden="true" />}
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {!isRest && (
+          <div className="fit-session-foot">
+            <div className="fit-foot-left">
+              {!session.planRest && (
+                <div className="rest-toggle fit-rest-toggle">
+                  <span className="rest-toggle-label">Rest day</span>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={day.restDay}
+                    aria-label="Make this a rest day"
+                    className={`switch ${day.restDay ? 'is-on' : ''}`}
+                    onClick={() => void toggleRest(true)}
+                    disabled={restBusy}
+                  >
+                    <span className="switch-thumb" />
+                  </button>
+                </div>
+              )}
+              {entries.length > 0 && (
+                <span className="fit-save-state" role="status">
+                  {saving ? (
+                    <>
+                      <Loader2 size={13} className="spin" aria-hidden="true" />
+                      Saving…
+                    </>
+                  ) : (
+                    <>
+                      <Check size={13} aria-hidden="true" />
+                      Changes save automatically
+                    </>
+                  )}
+                </span>
+              )}
+            </div>
+            {entries.length > 0 && (
+              <div className="fit-foot-actions">
+                {!allDone && !skipped && (
+                  <button type="button" className="btn btn-quiet btn-sm" onClick={skipSession}>
+                    Skip session
+                  </button>
+                )}
+                {skipped && (
+                  <button type="button" className="btn btn-quiet btn-sm" onClick={undoSkip}>
+                    Undo skip
+                  </button>
+                )}
+                {allDone ? (
+                  <button type="button" className="btn btn-secondary btn-sm" onClick={reopenSession}>
+                    Reopen
+                  </button>
+                ) : (
+                  <button type="button" className="btn btn-primary btn-sm" onClick={markComplete}>
+                    <Check size={14} aria-hidden="true" />
+                    Mark session complete
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+        {!isRest && entries.length > 0 && (
+          <div className="fit-session-add">
+            <button type="button" className="btn btn-quiet btn-sm" onClick={openAdd}>
+              <Plus size={14} aria-hidden="true" />
+              Add exercise
+            </button>
+          </div>
+        )}
+      </section>
+
+      <section ref={planEditorRef} className="card fit-split-card" aria-labelledby="split-title">
+        <div className="card-head">
+          <div className="card-title-wrap">
+            <span className="card-icon" aria-hidden="true">
+              <Target size={17} />
+            </span>
+            <div>
+              <h2 id="split-title" className="card-title">
+                Weekly split
+              </h2>
+              <p className="card-sub">The same split repeats every week. A Rest Day needs no exercises.</p>
+            </div>
+          </div>
+          <span className="fit-split-count">{plannedDays}/7 days planned</span>
+        </div>
+
+        {planLoading && !plan ? (
+          <div className="fit-plan-loading" role="status">
+            <Loader2 size={16} className="spin" aria-hidden="true" />
+            Loading your split…
+          </div>
+        ) : planError && !plan ? (
+          <div className="card-empty">
+            <span className="empty-icon" aria-hidden="true">
+              <Dumbbell size={22} />
+            </span>
+            <p className="empty-title">Could not load your split</p>
+            <p className="empty-text">{planError}</p>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => void loadFitness()}>
+              <RotateCw size={14} aria-hidden="true" />
+              Try again
+            </button>
+          </div>
+        ) : (
+          <>
+            <div className="fit-day-tabs" role="tablist" aria-label="Choose a weekday to edit">
+              {WEEKDAY_ORDER.map((weekday) => {
+                const entry = plan?.find((item) => item.weekday === weekday);
+                const label = entry?.name.trim() || '';
+                const count = entry?.exercises.length ?? 0;
+                const rest = isRestName(label) && count === 0;
+                return (
+                  <button
+                    key={weekday}
+                    type="button"
+                    role="tab"
+                    aria-selected={editingWeekday === weekday}
+                    className={`fit-day-tab ${editingWeekday === weekday ? 'is-active' : ''} ${
+                      weekday === selectedWeekday ? 'is-selected-day' : ''
+                    }`}
+                    onClick={() => setEditingWeekday(weekday)}
+                  >
+                    <span className="fit-day-name">
+                      {WEEKDAY_SHORT[weekday]}
+                      {weekday === selectedWeekday && <span className="fit-day-dot" aria-hidden="true" />}
+                    </span>
+                    <span className="fit-day-plan">{label ? (rest ? 'Rest Day' : label) : 'Open'}</span>
+                    <span className="fit-day-meta">{rest ? 'Recovery' : count > 0 ? `${count} ex` : '—'}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="fit-split-editor">
+              <div className="fit-editor-head">
+                <div>
+                  <h3 className="fit-editor-title">
+                    {WEEKDAY_LONG[editingWeekday]}
+                    {editingWeekday === selectedWeekday && <span> · selected day</span>}
+                  </h3>
+                  <p className="fit-editor-sub">Assign a split name, then add the exercises you plan to do.</p>
+                </div>
+                {(currentPlan.name || currentPlan.exercises.length > 0) && (
+                  <button
+                    type="button"
+                    className="btn btn-quiet btn-sm btn-danger-text"
+                    onClick={clearSplit}
+                    disabled={planBusy !== null}
+                  >
+                    Clear split
+                  </button>
+                )}
+              </div>
+
+              <div className="fit-preset-row" aria-label="Split name suggestions">
+                {SPLIT_PRESETS.map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    className={`fit-chip ${nameDraft.trim().toLowerCase() === preset.toLowerCase() ? 'is-active' : ''}`}
+                    onClick={() => applyPreset(preset)}
+                    disabled={planBusy !== null}
+                  >
+                    {preset}
+                  </button>
+                ))}
+              </div>
+
+              <form className="fit-name-form" onSubmit={handleSaveName}>
+                <label className="field field-grow">
+                  <span className="field-label">Split name</span>
+                  <span className="input-wrap">
+                    <input
+                      type="text"
+                      value={nameDraft}
+                      maxLength={50}
+                      placeholder="e.g. Upper, Lower, Push, or Rest Day"
+                      onChange={(event) => {
+                        setNameDraft(event.target.value);
+                        if (splitError) setSplitError(null);
+                      }}
+                    />
+                  </span>
+                </label>
+                <button
+                  type="submit"
+                  className="btn btn-secondary btn-sm"
+                  disabled={planBusy !== null || nameDraft.trim() === currentPlan.name}
+                >
+                  {planBusy === 'name' && <Loader2 size={14} className="spin" aria-hidden="true" />}
+                  Save name
+                </button>
+              </form>
+
+              {planRestName && currentPlan.exercises.length > 0 && (
+                <p className="form-hint fit-rest-hint">
+                  Rest Day includes no exercises. Remove the exercises below first, then save the name.
+                </p>
+              )}
+
+              <div className="fit-plan-list-head">
+                <h4>Planned exercises</h4>
+                <span>
+                  {exercises.length} {exercises.length === 1 ? 'exercise' : 'exercises'}
+                </span>
+              </div>
+
+              {exercises.length === 0 ? (
+                <p className="fit-plan-empty">
+                  {planRestName
+                    ? 'Rest Day. Recover, stretch, or take an easy walk if you like. No exercises needed.'
+                    : `No exercises yet for ${WEEKDAY_LONG[editingWeekday]}.`}
+                </p>
+              ) : (
+                <ul className="fit-plan-exercises">
+                  {currentPlan.exercises.map((exercise, index) => (
+                    <li key={exercise.id} className="fit-plan-ex">
+                      <span className="fit-plan-index" aria-hidden="true">
+                        {String(index + 1).padStart(2, '0')}
+                      </span>
+                      <span className="fit-plan-name">{exercise.name}</span>
+                      <span className="fit-plan-target">
+                        {exercise.sets} × {exercise.reps}
+                      </span>
+                      <button
+                        type="button"
+                        className="icon-btn icon-btn-sm"
+                        onClick={() => deleteExercise(exercise.id)}
+                        disabled={planBusy !== null}
+                        aria-label={`Remove ${exercise.name} from ${WEEKDAY_LONG[editingWeekday]}`}
+                        title="Remove exercise"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+
+              <form className="fit-add-exercise" onSubmit={handleAddExercise}>
+                <label className="field field-grow">
+                  <span className="field-label">Add exercise</span>
+                  <span className="input-wrap">
+                    <input
+                      type="text"
+                      list="fit-exercise-options"
+                      value={exName}
+                      maxLength={60}
+                      placeholder="e.g. Bench Press"
+                      onChange={(event) => {
+                        setExName(event.target.value);
+                        if (splitError) setSplitError(null);
+                      }}
+                    />
+                  </span>
+                </label>
+                <label className="field fit-field-sets">
+                  <span className="field-label">Sets</span>
+                  <span className="input-wrap">
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      min={1}
+                      max={20}
+                      step={1}
+                      value={exSets}
+                      onChange={(event) => {
+                        setExSets(event.target.value);
+                        if (splitError) setSplitError(null);
+                      }}
+                    />
+                  </span>
+                </label>
+                <label className="field fit-field-reps">
+                  <span className="field-label">Reps</span>
+                  <span className="input-wrap">
+                    <input
+                      type="text"
+                      value={exReps}
+                      maxLength={20}
+                      placeholder="8-12"
+                      onChange={(event) => {
+                        setExReps(event.target.value);
+                        if (splitError) setSplitError(null);
+                      }}
+                    />
+                  </span>
+                </label>
+                <button type="submit" className="btn btn-secondary btn-sm fit-add-btn" disabled={planBusy !== null}>
+                  {planBusy === 'add' ? (
+                    <Loader2 size={14} className="spin" aria-hidden="true" />
+                  ) : (
+                    <Plus size={14} aria-hidden="true" />
+                  )}
+                  Add
+                </button>
+              </form>
+
+              {splitError && (
+                <div className="form-error fit-plan-error" role="alert">
+                  {splitError}
+                </div>
+              )}
+            </div>
+          </>
+        )}
+      </section>
+
+      <section className="nut-layout" aria-label="Nutrition">
+        <div className="nut-main">
+          <section className="card nut-agent-card" aria-labelledby="agent-title">
+            <div className="card-head">
+              <div className="card-title-wrap">
+                <span className="card-icon" aria-hidden="true">
+                  <Sparkles size={17} />
+                </span>
+                <div>
+                  <h2 id="agent-title" className="card-title">
+                    AI Nutrition Agent
+                  </h2>
+                  <p className="card-sub">
+                    Describe everything you ate in plain English. It splits the meal into items and estimates the macros.
+                  </p>
+                </div>
+              </div>
+            </div>
+            <form className="nut-agent-form" onSubmit={handleAgentSubmit}>
+              <label className="nut-agent-label" htmlFor="nut-agent-input">
+                What did you eat {isToday(selectedDate) ? 'today' : `on ${formatMediumDate(selectedDate)}`}?
+              </label>
+              <div className="nut-agent-box">
+                <textarea
+                  id="nut-agent-input"
+                  value={agentText}
+                  maxLength={1000}
+                  rows={3}
+                  placeholder="e.g. 2 scrambled eggs on toast, a banana, and a protein shake"
+                  onChange={(event) => setAgentText(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+                      event.preventDefault();
+                      event.currentTarget.form?.requestSubmit();
+                    }
+                  }}
+                  disabled={agentBusy}
+                />
+                <div className="nut-agent-actions">
+                  <span className="nut-agent-hint">Press Ctrl + Enter to log quickly.</span>
+                  <button
+                    type="submit"
+                    className="btn btn-primary btn-sm"
+                    disabled={agentBusy || agentText.trim().length < 2}
+                  >
+                    {agentBusy ? (
+                      <>
+                        <Loader2 size={14} className="spin" aria-hidden="true" />
+                        Estimating…
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles size={14} aria-hidden="true" />
+                        Estimate &amp; log
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            </form>
+            {agentResult && (
+              <div className={`nut-agent-result ${agentResult.engine === 'ai' ? 'is-ai' : 'is-builtin'}`} role="status">
+                <div className="nut-agent-result-main">
+                  <span className="nut-agent-result-icon" aria-hidden="true">
+                    <Check size={14} strokeWidth={2.8} />
+                  </span>
+                  <span>
+                    Added {agentResult.count} {agentResult.count === 1 ? 'item' : 'items'} ·{' '}
+                    {Math.round(agentResult.calories)} kcal · {formatNum(agentResult.protein, 1)}g protein
+                  </span>
+                  <span className="nut-engine-tag">
+                    {agentResult.engine === 'ai' ? 'AI model estimate' : 'Built-in estimate'}
+                  </span>
+                </div>
+                {agentResult.notice && <p className="nut-agent-notice">{agentResult.notice}</p>}
+              </div>
+            )}
+            <p className="nut-agent-footnote">
+              Estimates are a helpful starting point. Edit any item in the food list below to correct it.
+            </p>
+          </section>
+
+          <section className="card nut-food-card" aria-labelledby="food-title">
+            <div className="card-head">
+              <div className="card-title-wrap">
+                <span className="card-icon" aria-hidden="true">
+                  <UtensilsCrossed size={17} />
+                </span>
+                <div>
+                  <h2 id="food-title" className="card-title">
+                    Food list · {isToday(selectedDate) ? 'Today' : formatMediumDate(selectedDate)}
+                  </h2>
+                  <p className="card-sub">
+                    {nutrition.entries.length === 0
+                      ? 'Food items you log appear here and stay editable.'
+                      : `${nutrition.entries.length} ${nutrition.entries.length === 1 ? 'item' : 'items'} · ${Math.round(
+                          nutrition.calories
+                        )} kcal · ${formatNum(nutrition.protein, 1)}g protein`}
+                  </p>
+                </div>
+              </div>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => setFoodModal({ entry: null })}>
+                <Plus size={14} aria-hidden="true" />
+                Add item
+              </button>
+            </div>
+
+            {nutrition.entries.length === 0 ? (
+              <div className="card-empty nut-food-empty">
+                <span className="empty-icon" aria-hidden="true">
+                  <Apple size={22} />
+                </span>
+                <p className="empty-title">Nothing logged yet</p>
+                <p className="empty-text">
+                  Describe your meal in the AI box above, or add an item by hand. Every estimate can be edited or
+                  removed here.
+                </p>
+              </div>
+            ) : (
+              <>
+                <ul className="nut-food-list">
+                  {nutrition.entries.map((item) => (
+                    <li key={item.id} className="nut-food-row">
+                      <div className="nut-food-main">
+                        <span className="nut-food-name">{item.name}</span>
+                        <span className="nut-food-meta">
+                          {item.quantity ? `${item.quantity} · ` : ''}
+                          {item.source === 'ai' ? 'Agent estimate' : 'Added by hand'}
+                        </span>
+                      </div>
+                      <div className="nut-food-macros">
+                        <span className="nut-food-kcal">{Math.round(item.calories)} kcal</span>
+                        <span>P {formatNum(item.protein, 1)}g</span>
+                        <span>C {formatNum(item.carbs, 1)}g</span>
+                        <span>F {formatNum(item.fats, 1)}g</span>
+                      </div>
+                      <div className="nut-food-actions">
+                        <button
+                          type="button"
+                          className="icon-btn icon-btn-sm"
+                          onClick={() => setFoodModal({ entry: item })}
+                          aria-label={`Edit ${item.name}`}
+                          title="Edit item"
+                        >
+                          <Pencil size={14} />
+                        </button>
+                        <button
+                          type="button"
+                          className="icon-btn icon-btn-sm btn-danger-text"
+                          onClick={() => void deleteFood(item)}
+                          disabled={foodBusy === `delete-${item.id}`}
+                          aria-label={`Delete ${item.name}`}
+                          title="Delete item"
+                        >
+                          {foodBusy === `delete-${item.id}` ? (
+                            <Loader2 size={14} className="spin" />
+                          ) : (
+                            <Trash2 size={14} />
+                          )}
+                        </button>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+                <div className="nut-food-total">
+                  <span className="nut-food-total-label">Daily total</span>
+                  <span className="nut-food-total-kcal">{Math.round(nutrition.calories)} kcal</span>
+                  <span>Protein {formatNum(nutrition.protein, 1)}g</span>
+                  <span>Carbs {formatNum(nutrition.carbs, 1)}g</span>
+                  <span>Fats {formatNum(nutrition.fats, 1)}g</span>
+                </div>
+              </>
+            )}
+          </section>
+        </div>
+
+        <aside className="nut-side">
+          <section className="card nut-goals-card" aria-labelledby="nut-goals-title">
+            <div className="card-head">
+              <div className="card-title-wrap">
+                <span className="card-icon" aria-hidden="true">
+                  <Flame size={17} />
+                </span>
+                <div>
+                  <h2 id="nut-goals-title" className="card-title">
+                    Daily nutrition goals
+                  </h2>
+                  <p className="card-sub">
+                    {hasNutritionGoal
+                      ? goals.calories !== null && goals.protein !== null
+                        ? `${goals.calories.toLocaleString()} kcal · ${goals.protein}g protein`
+                        : 'Your daily targets'
+                      : 'Calories, protein, carbs & fats'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="icon-btn icon-btn-sm"
+                onClick={() => setGoalEditor(true)}
+                aria-label="Edit nutrition goals"
+                title="Edit nutrition goals"
+              >
+                <SlidersHorizontal size={15} />
+              </button>
+            </div>
+
+            {hasNutritionGoal ? (
+              <div className="nut-macro-list">
+                {macroRows.map((row) => {
+                  const goal = row.goal as number;
+                  const percent = macroPercent(row.value, goal);
+                  const over = row.value > goal;
+                  const remaining = goal - row.value;
+                  return (
+                    <div key={row.key} className="nut-macro-row">
+                      <div className="nut-macro-head">
+                        <span className="nut-macro-name">{row.label}</span>
+                        <span className="nut-macro-value">
+                          {row.key === 'calories' ? Math.round(row.value).toLocaleString() : formatNum(row.value, 1)}
+                          <span className="nut-macro-unit">
+                            {' '}
+                            / {row.key === 'calories' ? goal.toLocaleString() : goal} {row.unit}
+                          </span>
+                        </span>
+                      </div>
+                      <div
+                        className="meter nut-macro-meter"
+                        role="progressbar"
+                        aria-label={`${row.label} progress`}
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                        aria-valuenow={Math.round(percent)}
+                      >
+                        <div
+                          className={`meter-fill ${percent >= 100 && !(row.key === 'calories' && over) ? 'is-full' : ''} ${
+                            row.key === 'calories' && over ? 'is-over' : ''
+                          }`}
+                          style={{ width: `${percent}%` }}
+                        />
+                      </div>
+                      <div className="nut-macro-foot">
+                        {row.key === 'calories' ? (
+                          over ? (
+                            <span className="nut-macro-over">
+                              {Math.round(-remaining).toLocaleString()} kcal over goal
+                            </span>
+                          ) : (
+                            <span>
+                              {Math.round(remaining).toLocaleString()} kcal left
+                              {nutrition.entries.length > 0 && goal > 0 ? ` · ${Math.round(percent)}%` : ''}
+                            </span>
+                          )
+                        ) : remaining > 0 ? (
+                          <span>
+                            {formatNum(remaining, 1)}
+                            {row.unit} left
+                          </span>
+                        ) : (
+                          <span className="nut-macro-met">
+                            <Check size={12} aria-hidden="true" /> Goal met
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+                <button type="button" className="btn btn-secondary btn-sm nut-goals-edit" onClick={() => setGoalEditor(true)}>
+                  <SlidersHorizontal size={14} aria-hidden="true" />
+                  Edit goals
+                </button>
+              </div>
+            ) : (
+              <div className="card-empty nut-goals-empty">
+                <span className="empty-icon" aria-hidden="true">
+                  <Target size={22} />
+                </span>
+                <p className="empty-title">Set your daily targets</p>
+                <p className="empty-text">
+                  Choose a calorie goal and a protein goal to start tracking. Carbs and fats are optional extras.
+                </p>
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => setGoalEditor(true)}>
+                  Set nutrition goals
+                </button>
+              </div>
+            )}
+          </section>
+        </aside>
+      </section>
+
+      <datalist id="fit-exercise-options">
+        {EXERCISE_SUGGESTIONS.map((name) => (
+          <option key={name} value={name} />
+        ))}
+      </datalist>
+
+      {swapIndex !== null && entries[swapIndex] && (
+        <Modal
+          open
+          title="Swap exercise"
+          description={`Replace ${entries[swapIndex].name} for this day only. Your weekly split stays the same.`}
+          onClose={() => {
+            if (!swapBusy) setSwapIndex(null);
+          }}
+        >
+          <form className="form-stack" onSubmit={handleSwapSubmit}>
+            <label className="field">
+              <span className="field-label">Replacement exercise</span>
+              <span className="input-wrap">
+                <input
+                  type="text"
+                  list="fit-exercise-options"
+                  value={swapName}
+                  maxLength={60}
+                  placeholder="e.g. Incline Dumbbell Press"
+                  onChange={(event) => {
+                    setSwapName(event.target.value);
+                    if (swapError) setSwapError(null);
+                  }}
+                  autoFocus
+                />
+              </span>
+            </label>
+            {swapError && (
+              <div className="form-error" role="alert">
+                {swapError}
+              </div>
+            )}
+            <div className="modal-actions">
+              <div />
+              <div className="modal-actions-right">
+                <button type="button" className="btn btn-secondary" onClick={() => setSwapIndex(null)} disabled={swapBusy}>
+                  Cancel
+                </button>
+                <button type="submit" className="btn btn-primary" disabled={swapBusy}>
+                  {swapBusy && <Loader2 size={15} className="spin" aria-hidden="true" />}
+                  Swap exercise
+                </button>
+              </div>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {addOpen && (
+        <Modal
+          open
+          title="Add exercise"
+          description="Add an extra exercise to this day only. It will not change your weekly split."
+          onClose={() => {
+            if (!addBusy) setAddOpen(false);
+          }}
+        >
+          <form className="form-stack" onSubmit={handleAddSubmit}>
+            <label className="field">
+              <span className="field-label">Exercise name</span>
+              <span className="input-wrap">
+                <input
+                  type="text"
+                  list="fit-exercise-options"
+                  value={addName}
+                  maxLength={60}
+                  placeholder="e.g. Bicep Curls"
+                  onChange={(event) => {
+                    setAddName(event.target.value);
+                    if (addError) setAddError(null);
+                  }}
+                  autoFocus
+                />
+              </span>
+            </label>
+            <div className="field-row">
+              <label className="field">
+                <span className="field-label">Target sets</span>
+                <span className="input-wrap">
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    min={1}
+                    max={20}
+                    step={1}
+                    value={addSets}
+                    onChange={(event) => {
+                      setAddSets(event.target.value);
+                      if (addError) setAddError(null);
+                    }}
+                  />
+                  <span className="input-suffix">sets</span>
+                </span>
+              </label>
+              <label className="field">
+                <span className="field-label">Target reps</span>
+                <span className="input-wrap">
+                  <input
+                    type="text"
+                    value={addReps}
+                    maxLength={20}
+                    placeholder="8-12"
+                    onChange={(event) => {
+                      setAddReps(event.target.value);
+                      if (addError) setAddError(null);
+                    }}
+                  />
+                </span>
+              </label>
+            </div>
+            {addError && (
+              <div className="form-error" role="alert">
+                {addError}
+              </div>
+            )}
+            <div className="modal-actions">
+              <div />
+              <div className="modal-actions-right">
+                <button type="button" className="btn btn-secondary" onClick={() => setAddOpen(false)} disabled={addBusy}>
+                  Cancel
+                </button>
+                <button type="submit" className="btn btn-primary" disabled={addBusy}>
+                  {addBusy && <Loader2 size={15} className="spin" aria-hidden="true" />}
+                  Add exercise
+                </button>
+              </div>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {foodModal && (
+        <FoodEntryModal
+          date={selectedDate}
+          entry={foodModal.entry}
+          onClose={() => setFoodModal(null)}
+          onSaved={onDayUpdate}
+        />
+      )}
+
+      {goalEditor && (
+        <GoalModals.Nutrition
+          date={selectedDate}
+          settings={day.settings}
+          onClose={() => setGoalEditor(false)}
+          onSaved={onDayUpdate}
+        />
+      )}
+    </div>
+  );
+}
