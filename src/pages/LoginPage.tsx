@@ -11,7 +11,7 @@ interface LoginPageProps {
   onLogin: (user: UserType) => void;
 }
 
-const PROFILES = ['znj', 'snj'] as const;
+const PROFILES = ['Zoya', 'Sehar'] as const;
 
 export function LoginPage({ theme, onToggleTheme, onLogin }: LoginPageProps) {
   const [username, setUsername] = useState('');

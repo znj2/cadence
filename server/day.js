@@ -448,6 +448,23 @@ function parseRepsTotal(raw) {
   return round1(total);
 }
 
+// Latest logged weight and reps for each exercise before a date (lower-case name key).
+export function buildLastExerciseLogs(userId, beforeDate) {
+  const rows = db
+    .prepare('SELECT date, exercises FROM workout_sessions WHERE user_id = ? AND date < ? ORDER BY date DESC')
+    .all(userId, beforeDate);
+  const found = new Map();
+  for (const row of rows) {
+    for (const entry of normalizeStoredSessionExercises(row.exercises)) {
+      if (entry.weight === null && entry.reps.trim() === '') continue;
+      const key = entry.name.trim().toLowerCase();
+      if (!key || found.has(key)) continue;
+      found.set(key, { date: row.date, weight: entry.weight, reps: entry.reps.trim() });
+    }
+  }
+  return Object.fromEntries(found);
+}
+
 export function listLoggedExercises(userId) {
   const rows = db
     .prepare('SELECT exercises FROM workout_sessions WHERE user_id = ? ORDER BY date ASC')
@@ -489,6 +506,134 @@ export function buildExerciseProgression(userId, exerciseName) {
     }
   }
   return Array.from(byDate.values()).sort((a, b) => a.date.localeCompare(b.date));
+}
+
+/* ------------------------------ Weekly wrap ------------------------------- */
+
+function dayHasData(day) {
+  return (
+    day.habits.some((habit) => habit.done) ||
+    day.water.actualMl > 0 ||
+    day.reading.pages > 0 ||
+    day.sleep.hours !== null ||
+    day.screen.actualMin !== null ||
+    day.study.minutes > 0 ||
+    day.nutrition.entries.length > 0 ||
+    day.workout.session.doneCount > 0 ||
+    day.workout.session.hasLog ||
+    day.workout.session.manualRest
+  );
+}
+
+export function buildWeeklyWrap(userId, endDate) {
+  const start = startOfWeek(endDate);
+  const end = addDays(start, 6);
+  const today = todayKey();
+  const plan = getWeeklyPlan(userId);
+  const planByDay = new Map(plan.map((entry) => [entry.weekday, entry]));
+
+  let percentSum = 0;
+  let consistencyDays = 0;
+  let sleepSum = 0;
+  let sleepDays = 0;
+  let screenSum = 0;
+  let screenDays = 0;
+  let studyMinutes = 0;
+  const subjectMap = new Map();
+
+  for (let date = start; date <= end; date = addDays(date, 1)) {
+    if (date > today) continue;
+    const day = buildDay(userId, date);
+    if (dayHasData(day)) {
+      percentSum += day.progress.percent;
+      consistencyDays += 1;
+    }
+    if (day.sleep.hours !== null && Number.isFinite(Number(day.sleep.hours))) {
+      sleepSum += Number(day.sleep.hours);
+      sleepDays += 1;
+    }
+    if (day.screen.actualMin !== null && Number.isFinite(Number(day.screen.actualMin))) {
+      screenSum += Number(day.screen.actualMin);
+      screenDays += 1;
+    }
+    for (const session of day.study.sessions) {
+      const minutes = Math.max(0, Number(session.minutes) || 0);
+      studyMinutes += minutes;
+      const name = (session.subjectName || '').trim() || 'Unlabelled';
+      const color = STUDY_COLORS.includes(session.subjectColor) ? session.subjectColor : 'slate';
+      const key = `${name}|||${color}`;
+      if (!subjectMap.has(key)) subjectMap.set(key, { name, color, minutes: 0 });
+      subjectMap.get(key).minutes += minutes;
+    }
+  }
+
+  const subjects = Array.from(subjectMap.values()).sort(
+    (a, b) => b.minutes - a.minutes || a.name.localeCompare(b.name)
+  );
+  const topSubject = subjects.length > 0 ? subjects[0] : null;
+
+  let workoutCompleted = 0;
+  let workoutSkipped = 0;
+  for (let date = start; date <= end; date = addDays(date, 1)) {
+    if (date > today) continue;
+    const entry = planByDay.get(weekdayForDate(date));
+    if (!entry || entry.exercises.length === 0 || isRestSplitName(entry.name)) continue;
+    const log = db
+      .prepare('SELECT rest_day, completed_exercise_ids FROM day_logs WHERE user_id = ? AND date = ?')
+      .get(userId, date);
+    if (log && Number(log.rest_day) === 1) continue; // a chosen recovery day is not a missed workout
+    const session = db
+      .prepare('SELECT completed, skipped, exercises FROM workout_sessions WHERE user_id = ? AND date = ?')
+      .get(userId, date);
+    let isCompleted = false;
+    if (session) {
+      const entries = normalizeStoredSessionExercises(session.exercises);
+      isCompleted =
+        Number(session.completed) === 1 ||
+        (entries.length > 0 && entries.every((exercise) => exercise.done));
+    } else if (log) {
+      const completedIds = new Set(parseIdList(log.completed_exercise_ids));
+      isCompleted = entry.exercises.every((exercise) => completedIds.has(exercise.id));
+    }
+    if (isCompleted) workoutCompleted += 1;
+    else if (date < today) workoutSkipped += 1; // today is still open
+  }
+  const workoutScheduled = workoutCompleted + workoutSkipped;
+
+  const companion = getCompanion(userId);
+  const rewardDates = new Set(
+    db
+      .prepare('SELECT date FROM companion_rewards WHERE user_id = ?')
+      .all(userId)
+      .map((row) => row.date)
+  );
+  let cursor = today;
+  if (!rewardDates.has(cursor)) cursor = addDays(cursor, -1);
+  let streak = 0;
+  while (rewardDates.has(cursor)) {
+    streak += 1;
+    cursor = addDays(cursor, -1);
+  }
+
+  return {
+    start,
+    end,
+    isCurrent: start === startOfWeek(today),
+    consistency: {
+      percent: consistencyDays > 0 ? Math.round(percentSum / consistencyDays) : null,
+      daysLogged: consistencyDays,
+    },
+    study: { minutes: studyMinutes, topSubject },
+    workout: {
+      percent: workoutScheduled > 0 ? Math.round((workoutCompleted / workoutScheduled) * 100) : null,
+      completed: workoutCompleted,
+      skipped: workoutSkipped,
+      scheduled: workoutScheduled,
+    },
+    sleep: { avgHours: sleepDays > 0 ? round1(sleepSum / sleepDays) : null, days: sleepDays },
+    screen: { avgMin: screenDays > 0 ? Math.round(screenSum / screenDays) : null, days: screenDays },
+    companion: { level: companion.level, streak },
+  };
 }
 
 /* ------------------------------- Analytics ------------------------------- */

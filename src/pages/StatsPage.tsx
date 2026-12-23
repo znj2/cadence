@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   Beef,
   Check,
+  Download,
   Droplets,
   Dumbbell,
   Flame,
@@ -12,12 +13,15 @@ import {
   Moon,
   PieChart,
   RotateCw,
+  Sparkles,
   Timer,
   TrendingUp,
   type LucideIcon,
 } from 'lucide-react';
 import { api, errorMessage } from '../api';
+import { useToast } from '../components/Toast';
 import {
+  addDaysKey,
   formatDuration,
   formatMDY,
   formatMediumDate,
@@ -25,8 +29,17 @@ import {
   formatNum,
   isToday,
   monthShortOf,
+  startOfWeekMonday,
+  todayKey,
   yearOf,
 } from '../lib/date';
+import {
+  downloadWeeklyWrapImage,
+  wrapPercent,
+  wrapScreen,
+  wrapSleep,
+  wrapWorkout,
+} from '../lib/wrapImage';
 import type {
   AnalyticsResponse,
   DayBundle,
@@ -36,12 +49,14 @@ import type {
   StudyColor,
   StudyWindow,
   TrendPoint,
+  WeeklyWrap,
 } from '../types';
 
 interface StatsPageProps {
   active: boolean;
   selectedDate: string;
   day: DayBundle;
+  username: string;
 }
 
 type StudyFilter = 'week' | 'month' | 'allTime';
@@ -885,9 +900,219 @@ function FitnessStats({
   );
 }
 
+/* ------------------------------- Weekly Wrap ------------------------------ */
+
+const WRAP_WEEK_OPTIONS = 8;
+
+function wrapWeekLabel(offset: number, start: string, end: string): string {
+  const range = `${formatMonthDay(start)} – ${formatMonthDay(end)}`;
+  if (offset === 0) return `This week · ${range}`;
+  if (offset === 1) return `Last week · ${range}`;
+  return `${offset} weeks ago · ${range}`;
+}
+
+function WeeklyWrapCard({
+  active,
+  username,
+  day,
+}: {
+  active: boolean;
+  username: string;
+  day: DayBundle;
+}) {
+  const { notify } = useToast();
+  const currentMonday = startOfWeekMonday(todayKey());
+  const [offset, setOffset] = useState(0);
+  const [wrap, setWrap] = useState<WeeklyWrap | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
+  const [downloading, setDownloading] = useState(false);
+  const wrapStart = addDaysKey(currentMonday, -7 * offset);
+
+  const weekOptions = Array.from({ length: WRAP_WEEK_OPTIONS }, (_, index) => {
+    const start = addDaysKey(currentMonday, -7 * index);
+    return { offset: index, start, end: addDaysKey(start, 6) };
+  });
+  const rangeLabel = `${formatMonthDay(wrapStart)} – ${formatMDY(addDaysKey(wrapStart, 6))}`;
+
+  useEffect(() => {
+    if (!active) return;
+    const controller = new AbortController();
+    setLoading(true);
+    setError(null);
+    api<{ wrap: WeeklyWrap }>(`/api/weekly-wrap?start=${wrapStart}`, { signal: controller.signal })
+      .then((response) => {
+        if (!controller.signal.aborted) setWrap(response.wrap);
+      })
+      .catch((loadError) => {
+        if (controller.signal.aborted) return;
+        if (loadError instanceof DOMException && loadError.name === 'AbortError') return;
+        setError(errorMessage(loadError));
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
+  }, [active, wrapStart, day, reloadKey]);
+
+  async function handleDownload() {
+    if (!wrap || downloading) return;
+    setDownloading(true);
+    try {
+      await downloadWeeklyWrapImage(wrap, username);
+      notify('Weekly Wrap card downloaded as a PNG image.', 'success');
+    } catch (downloadError) {
+      notify(errorMessage(downloadError), 'error');
+    } finally {
+      setDownloading(false);
+    }
+  }
+
+  return (
+    <section className="card an-wrap-card" aria-labelledby="stats-wrap-title">
+      <div className="card-head">
+        <div className="card-title-wrap">
+          <span className="card-icon" aria-hidden="true">
+            <Sparkles size={17} />
+          </span>
+          <div>
+            <h2 id="stats-wrap-title" className="card-title">
+              Weekly Wrap
+            </h2>
+            <p className="card-sub">Your week at a glance · {rangeLabel}</p>
+          </div>
+        </div>
+        <div className="an-wrap-controls">
+          <span className="an-select-wrap">
+            <select
+              id="an-wrap-week"
+              className="an-select an-wrap-select"
+              value={offset}
+              aria-label="Choose week for the Weekly Wrap"
+              onChange={(event) => {
+                setWrap(null);
+                setOffset(Number(event.target.value));
+              }}
+            >
+              {weekOptions.map((option) => (
+                <option key={option.offset} value={option.offset}>
+                  {wrapWeekLabel(option.offset, option.start, option.end)}
+                </option>
+              ))}
+            </select>
+          </span>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => void handleDownload()}
+            disabled={!wrap || downloading || loading}
+          >
+            {downloading ? (
+              <Loader2 size={14} className="spin" aria-hidden="true" />
+            ) : (
+              <Download size={14} aria-hidden="true" />
+            )}
+            Download Card
+          </button>
+        </div>
+      </div>
+
+      {!wrap && !error && (
+        <div className="an-wrap-loading" role="status">
+          <Loader2 size={16} className="spin" aria-hidden="true" />
+          Building your wrap…
+        </div>
+      )}
+      {!wrap && !loading && error && (
+        <div className="an-wrap-error" role="alert">
+          <p>{error}</p>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => setReloadKey((value) => value + 1)}>
+            <RotateCw size={14} aria-hidden="true" />
+            Try again
+          </button>
+        </div>
+      )}
+      {wrap && (
+        <div className={`wrap-card ${loading ? 'is-loading' : ''}`} aria-label={`${username}'s Weekly Wrap`}>
+          <div className="wrap-card-glow" aria-hidden="true" />
+          <div className="wrap-card-head">
+            <span className="wrap-card-brand">Cadence · Weekly Wrap</span>
+            <span className="wrap-card-dates">
+              {formatMonthDay(wrap.start)} – {formatMDY(wrap.end)}
+            </span>
+          </div>
+          <div className="wrap-card-name">{username}&apos;s week</div>
+          <div className="wrap-hero">
+            <span className="wrap-hero-label">Overall consistency</span>
+            <span className="wrap-hero-value">{wrapPercent(wrap)}</span>
+            <span className="wrap-hero-sub">
+              {wrap.consistency.percent !== null
+                ? `${wrap.consistency.daysLogged} of 7 ${wrap.consistency.daysLogged === 1 ? 'day' : 'days'} logged with activity`
+                : 'No activity logged in this week yet'}
+            </span>
+          </div>
+          <div className="wrap-tiles">
+            <div className="wrap-tile">
+              <span className="wrap-tile-label">Study</span>
+              <span className="wrap-tile-value">{formatNum(wrap.study.minutes / 60, 1)}h</span>
+              <span className="wrap-tile-sub">
+                {wrap.study.topSubject
+                  ? `Top subject · ${wrap.study.topSubject.name} (${formatDuration(wrap.study.topSubject.minutes)})`
+                  : 'No study sessions yet'}
+              </span>
+            </div>
+            <div className="wrap-tile">
+              <span className="wrap-tile-label">Workout adherence</span>
+              <span className="wrap-tile-value">{wrapWorkout(wrap)}</span>
+              <span className="wrap-tile-sub">
+                {wrap.workout.scheduled > 0
+                  ? `${wrap.workout.completed} of ${wrap.workout.scheduled} sessions completed`
+                  : 'No workouts scheduled yet'}
+              </span>
+            </div>
+            <div className="wrap-tile">
+              <span className="wrap-tile-label">Average sleep</span>
+              <span className="wrap-tile-value">{wrapSleep(wrap)}</span>
+              <span className="wrap-tile-sub">
+                {wrap.sleep.days > 0
+                  ? `${wrap.sleep.days} ${wrap.sleep.days === 1 ? 'night' : 'nights'} logged`
+                  : 'No sleep logged'}
+              </span>
+            </div>
+            <div className="wrap-tile">
+              <span className="wrap-tile-label">Average screen time</span>
+              <span className="wrap-tile-value">{wrapScreen(wrap)}</span>
+              <span className="wrap-tile-sub">
+                {wrap.screen.days > 0
+                  ? `${wrap.screen.days} ${wrap.screen.days === 1 ? 'day' : 'days'} logged`
+                  : 'No screen time logged'}
+              </span>
+            </div>
+            <div className="wrap-tile wrap-tile-companion">
+              <div>
+                <span className="wrap-tile-label">Companion</span>
+                <span className="wrap-tile-value">Level {wrap.companion.level}</span>
+                <span className="wrap-tile-sub">Your companion grows with every perfect daily three</span>
+              </div>
+              <div className="wrap-streak">
+                <span className="wrap-streak-value">{wrap.companion.streak}-day streak</span>
+                <span className="wrap-streak-label">daily bonus streak</span>
+              </div>
+            </div>
+          </div>
+          <div className="wrap-card-foot">Small choices, seen from above.</div>
+        </div>
+      )}
+    </section>
+  );
+}
+
 /* ---------------------------------- Page ---------------------------------- */
 
-export function StatsPage({ active, selectedDate, day }: StatsPageProps) {
+export function StatsPage({ active, selectedDate, day, username }: StatsPageProps) {
+  const { notify } = useToast();
+  const [exporting, setExporting] = useState(false);
   const [data, setData] = useState<AnalyticsResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -957,6 +1182,28 @@ export function StatsPage({ active, selectedDate, day }: StatsPageProps) {
     };
   }, [selectedExercise, progressionKey, exerciseNamesKey]);
 
+  async function handleExport() {
+    if (exporting) return;
+    setExporting(true);
+    try {
+      const backup = await api<Record<string, unknown>>('/api/export');
+      const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `cadence-export-${username.toLowerCase()}-${todayKey()}.json`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 2000);
+      notify('Your data export downloaded as a JSON file.', 'success');
+    } catch (exportError) {
+      notify(errorMessage(exportError), 'error');
+    } finally {
+      setExporting(false);
+    }
+  }
+
   const heatCells = data ? data.heatmap.weeks.flatMap((week) => week.days) : [];
   const activeDays = heatCells.filter((cell) => cell.hasData && !cell.future && cell.date <= (data?.heatmap.today ?? '')).length;
   const weekCount = data ? data.heatmap.weeks.length : 0;
@@ -1022,6 +1269,7 @@ export function StatsPage({ active, selectedDate, day }: StatsPageProps) {
               {error}
             </div>
           )}
+          <WeeklyWrapCard active={active} username={username} day={day} />
           <ConsistencyHeatmap heatmap={data.heatmap} />
           <StudyBreakdown data={data.study} filter={studyFilter} onFilter={setStudyFilter} />
           <WellnessTrends trends={data.trends} />
@@ -1034,6 +1282,24 @@ export function StatsPage({ active, selectedDate, day }: StatsPageProps) {
             error={progressionError}
             onRetry={() => setProgressionKey((value) => value + 1)}
           />
+          <div className="an-export-foot">
+            <button
+              type="button"
+              className="btn btn-quiet btn-sm an-export-btn"
+              onClick={() => void handleExport()}
+              disabled={exporting}
+            >
+              {exporting ? (
+                <Loader2 size={14} className="spin" aria-hidden="true" />
+              ) : (
+                <Download size={14} aria-hidden="true" />
+              )}
+              Export My Data (JSON)
+            </button>
+            <span className="an-export-note">
+              Downloads a backup of {username}&apos;s logs, plans, meals and companion progress.
+            </span>
+          </div>
         </>
       )}
     </div>

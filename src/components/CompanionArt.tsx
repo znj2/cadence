@@ -10,6 +10,16 @@ interface CompanionArtProps {
 
 const INK = '#3A2B22';
 
+function starPoints(cx: number, cy: number, outer: number, inner: number): string {
+  const points: string[] = [];
+  for (let index = 0; index < 10; index += 1) {
+    const radius = index % 2 === 0 ? outer : inner;
+    const angle = -Math.PI / 2 + (index * Math.PI) / 5;
+    points.push(`${(cx + Math.cos(angle) * radius).toFixed(1)},${(cy + Math.sin(angle) * radius).toFixed(1)}`);
+  }
+  return points.join(' ');
+}
+
 function Eye({
   cx,
   cy,
@@ -208,6 +218,168 @@ function Haircut({ type, haircut }: { type: CompanionType; haircut: string | nul
     );
   }
 
+  if (haircut === 'bob') {
+    return (
+      <g stroke={INK} strokeWidth="3" strokeLinejoin="round" strokeLinecap="round">
+        {isShiba ? (
+          <path
+            d="M64 100 C62 74 82 56 110 56 C138 56 158 74 156 100 C146 92 136 88 124 88 C118 82 102 82 96 88 C84 88 74 92 64 100 Z"
+            fill={fill}
+          />
+        ) : (
+          <path
+            d="M80 106 C76 84 90 68 110 66 C130 68 144 84 140 106 C130 98 120 95 110 95 C100 95 90 98 80 106 Z"
+            fill={fill}
+          />
+        )}
+      </g>
+    );
+  }
+
+  if (haircut === 'spiky') {
+    return (
+      <g stroke={INK} strokeWidth="3" strokeLinejoin="round" strokeLinecap="round">
+        {isShiba ? (
+          <path
+            d="M68 94 L62 66 L82 74 L80 50 L98 66 L106 44 L118 64 L132 48 L136 72 L154 64 L150 94 C140 84 128 80 110 80 C92 80 78 84 68 94 Z"
+            fill={fill}
+          />
+        ) : (
+          <path
+            d="M84 100 L80 78 L94 84 L96 64 L108 80 L114 60 L124 80 L136 68 L134 86 L142 84 L136 100 C126 92 118 90 110 90 C102 90 92 92 84 100 Z"
+            fill={fill}
+          />
+        )}
+      </g>
+    );
+  }
+
+  if (haircut === 'ponytail') {
+    return (
+      <g stroke={INK} strokeWidth="3" strokeLinejoin="round" strokeLinecap="round">
+        {isShiba ? (
+          <>
+            <path d="M152 82 C176 78 184 108 172 132 C168 112 160 100 146 94 Z" fill={fill} />
+            <path
+              d="M66 96 C64 72 84 56 110 56 C136 56 156 72 154 96 C144 86 132 82 110 82 C88 82 76 86 66 96 Z"
+              fill={fill}
+            />
+            <circle cx="152" cy="87" r="5" fill="#C94F4F" strokeWidth="2.4" />
+          </>
+        ) : (
+          <>
+            <path d="M138 80 C160 78 168 104 158 128 C154 108 146 98 134 92 Z" fill={fill} />
+            <path
+              d="M82 102 C80 82 92 68 110 68 C130 68 142 82 140 102 C130 94 120 92 110 92 C100 92 90 94 82 102 Z"
+              fill={fill}
+            />
+            <circle cx="139" cy="86" r="4.6" fill="#C94F4F" strokeWidth="2.4" />
+          </>
+        )}
+      </g>
+    );
+  }
+
+  if (haircut === 'braids') {
+    return (
+      <g stroke={INK} strokeWidth="3" strokeLinejoin="round" strokeLinecap="round">
+        {isShiba ? (
+          <>
+            <path
+              d="M66 96 C64 72 84 56 110 56 C136 56 156 72 154 96 C144 86 132 82 110 82 C88 82 76 86 66 96 Z"
+              fill={fill}
+            />
+            <circle cx="64" cy="101" r="9" fill={fill} />
+            <circle cx="61" cy="114" r="8" fill={fill} />
+            <circle cx="59" cy="126" r="6" fill={fill} />
+            <circle cx="156" cy="101" r="9" fill={fill} />
+            <circle cx="159" cy="114" r="8" fill={fill} />
+            <circle cx="161" cy="126" r="6" fill={fill} />
+            <circle cx="63" cy="95" r="4" fill="#C94F4F" strokeWidth="2.2" />
+            <circle cx="157" cy="95" r="4" fill="#C94F4F" strokeWidth="2.2" />
+          </>
+        ) : (
+          <>
+            <path
+              d="M82 102 C80 82 92 68 110 68 C130 68 142 82 140 102 C130 94 120 92 110 92 C100 92 90 94 82 102 Z"
+              fill={fill}
+            />
+            <circle cx="78" cy="104" r="8" fill={fill} />
+            <circle cx="75" cy="115" r="7" fill={fill} />
+            <circle cx="73" cy="125" r="5" fill={fill} />
+            <circle cx="142" cy="104" r="8" fill={fill} />
+            <circle cx="145" cy="115" r="7" fill={fill} />
+            <circle cx="147" cy="125" r="5" fill={fill} />
+            <circle cx="78" cy="96" r="3.6" fill="#C94F4F" strokeWidth="2.2" />
+            <circle cx="142" cy="96" r="3.6" fill="#C94F4F" strokeWidth="2.2" />
+          </>
+        )}
+      </g>
+    );
+  }
+
+  if (haircut === 'royal-crown') {
+    const crown = (
+      <g>
+        <path d="M84 58 L78 30 L96 44 L110 22 L124 44 L142 30 L136 58 Z" fill="#E3C27A" />
+        <path d="M84 52 L136 52 L136 59 Q110 63 84 59 Z" fill="#D4A64A" strokeWidth="2.4" />
+        <circle cx="78" cy="29" r="4" fill="#F3D77A" strokeWidth="2.2" />
+        <circle cx="110" cy="21" r="4.4" fill="#F3D77A" strokeWidth="2.2" />
+        <circle cx="142" cy="29" r="4" fill="#F3D77A" strokeWidth="2.2" />
+        <circle cx="110" cy="56" r="4" fill="#B44A55" stroke="none" />
+        <circle cx="96" cy="56" r="2.6" fill="#5C8D96" stroke="none" />
+        <circle cx="124" cy="56" r="2.6" fill="#5C8D96" stroke="none" />
+      </g>
+    );
+    return (
+      <g stroke={INK} strokeWidth="3" strokeLinejoin="round" strokeLinecap="round">
+        {isShiba ? crown : <g transform="translate(6 32) scale(0.88)">{crown}</g>}
+      </g>
+    );
+  }
+
+  if (haircut === 'star-halo') {
+    return (
+      <g stroke={INK} strokeWidth="3" strokeLinejoin="round" strokeLinecap="round">
+        {isShiba ? (
+          <>
+            <ellipse cx="110" cy="46" rx="34" ry="8" fill="none" stroke="#E8C55E" strokeWidth="5" />
+            <polygon points={starPoints(110, 24, 11, 4.6)} fill="#F3D77A" strokeWidth="2.4" />
+          </>
+        ) : (
+          <>
+            <ellipse cx="110" cy="68" rx="32" ry="7.5" fill="none" stroke="#E8C55E" strokeWidth="5" />
+            <polygon points={starPoints(110, 46, 10, 4.2)} fill="#F3D77A" strokeWidth="2.4" />
+          </>
+        )}
+      </g>
+    );
+  }
+
+  if (haircut === 'dragon-horns') {
+    return (
+      <g stroke={INK} strokeWidth="3" strokeLinejoin="round" strokeLinecap="round">
+        {isShiba ? (
+          <>
+            <path d="M80 66 C72 50 72 34 82 18 C88 34 94 48 100 62 Z" fill="#8E4A3A" />
+            <path d="M140 66 C148 50 148 34 138 18 C132 34 126 48 120 62 Z" fill="#8E4A3A" />
+            <path d="M82 18 C82 14 86 12 88 15 C86 20 86 24 88 28 C84 26 82 22 82 18 Z" fill="#F0A34A" strokeWidth="2.2" />
+            <path d="M138 18 C138 14 134 12 132 15 C134 20 134 24 132 28 C136 26 138 22 138 18 Z" fill="#F0A34A" strokeWidth="2.2" />
+            <path d="M80 44 L88 48 M140 44 L132 48" fill="none" stroke="#C9744C" strokeWidth="2.4" />
+          </>
+        ) : (
+          <>
+            <path d="M88 88 C82 76 82 64 88 52 C94 64 98 76 102 86 Z" fill="#8E4A3A" />
+            <path d="M132 88 C138 76 138 64 132 52 C126 64 122 76 118 86 Z" fill="#8E4A3A" />
+            <path d="M88 52 C88 48 92 47 94 50 C92 54 92 58 94 62 C90 60 88 56 88 52 Z" fill="#F0A34A" strokeWidth="2.2" />
+            <path d="M132 52 C132 48 128 47 126 50 C128 54 128 58 126 62 C130 60 132 56 132 52 Z" fill="#F0A34A" strokeWidth="2.2" />
+            <path d="M87 72 L94 75 M133 72 L126 75" fill="none" stroke="#C9744C" strokeWidth="2.4" />
+          </>
+        )}
+      </g>
+    );
+  }
+
   return null;
 }
 
@@ -281,6 +453,108 @@ function Outfit({ type, outfit }: { type: CompanionType; outfit: string | null }
             <circle cx="120" cy="166" r="2.3" fill="#F3EEE4" stroke="none" />
           </>
         )}
+      </g>
+    );
+  }
+
+  if (outfit === 'denim') {
+    return (
+      <g stroke={INK} strokeWidth="3" strokeLinejoin="round" strokeLinecap="round">
+        <path d="M70 150 C84 140 136 140 150 150 L156 194 Q110 204 64 194 Z" fill="#5F7EA3" />
+        <path d="M88 143 L102 152 L96 161 Z" fill="#4C6A8D" strokeWidth="2.2" />
+        <path d="M132 143 L118 152 L124 161 Z" fill="#4C6A8D" strokeWidth="2.2" />
+        <path d="M88 143 L110 158 L132 143" fill="none" />
+        <path d="M110 158 L110 199" fill="none" stroke="#3E5672" strokeWidth="2.4" />
+        <path d="M78 170 L96 174 L94 185 L78 181 Z" fill="#52708F" strokeWidth="2.2" />
+        <path d="M142 170 L124 174 L126 185 L142 181 Z" fill="#52708F" strokeWidth="2.2" />
+        <path d="M66 191 Q110 200 154 191" fill="none" stroke="#3E5672" strokeWidth="2.2" />
+        <circle cx="110" cy="169" r="2.3" fill="#F3EEE4" stroke="none" />
+        <circle cx="110" cy="181" r="2.3" fill="#F3EEE4" stroke="none" />
+        <circle cx="110" cy="193" r="2.3" fill="#F3EEE4" stroke="none" />
+      </g>
+    );
+  }
+
+  if (outfit === 'tracksuit') {
+    return (
+      <g stroke={INK} strokeWidth="3" strokeLinejoin="round" strokeLinecap="round">
+        <path d="M70 150 C84 140 136 140 150 150 L156 194 Q110 204 64 194 Z" fill="#34516B" />
+        <path d="M80 146 C74 160 70 178 68 194 M87 147 C81 162 78 178 76 195" fill="none" stroke="#F3EEE4" strokeWidth="2.6" />
+        <path d="M140 146 C146 160 150 178 152 194 M133 147 C139 162 142 178 144 195" fill="none" stroke="#F3EEE4" strokeWidth="2.6" />
+        <path d="M110 148 L110 200" fill="none" stroke="#DDE6EE" strokeWidth="2.2" />
+        <path d="M100 143 Q110 152 120 143" fill="none" />
+        <path d="M66 191 Q110 200 154 191" fill="none" stroke="#26405A" strokeWidth="2.2" />
+      </g>
+    );
+  }
+
+  if (outfit === 'sweater') {
+    return (
+      <g stroke={INK} strokeWidth="3" strokeLinejoin="round" strokeLinecap="round">
+        <path d="M70 150 C84 140 136 140 150 150 L156 194 Q110 204 64 194 Z" fill="#D8C3A0" />
+        <path d="M92 143 L110 161 L128 143" fill="none" />
+        <path d="M96 167 L96 187 M110 169 L110 189 M124 167 L124 187" fill="none" stroke="#BFA680" strokeWidth="2.2" />
+        <path d="M79 157 C75 169 73 180 72 191 M141 157 C145 169 147 180 148 191" fill="none" stroke="#BFA680" strokeWidth="2.2" />
+        <path d="M66 190 Q110 199 154 190" fill="none" stroke="#BFA680" strokeWidth="3" />
+      </g>
+    );
+  }
+
+  if (outfit === 'trench') {
+    return (
+      <g stroke={INK} strokeWidth="3" strokeLinejoin="round" strokeLinecap="round">
+        <path d="M70 150 C84 140 136 140 150 150 L156 194 Q110 204 64 194 Z" fill="#B49564" />
+        <path d="M86 144 L106 158 L98 171 Z" fill="#A38554" strokeWidth="2.2" />
+        <path d="M134 144 L114 158 L122 171 Z" fill="#A38554" strokeWidth="2.2" />
+        <path d="M94 143 L110 154 L126 143" fill="none" />
+        <path d="M68 176 Q110 184 152 176 L153 186 Q110 194 67 186 Z" fill="#9A7C4C" strokeWidth="2.2" />
+        <rect x="103" y="178" width="14" height="10" rx="2" fill="#E3C27A" strokeWidth="2.2" />
+        <circle cx="96" cy="161" r="2.3" fill="#F3EEE4" stroke="none" />
+        <circle cx="124" cy="161" r="2.3" fill="#F3EEE4" stroke="none" />
+      </g>
+    );
+  }
+
+  if (outfit === 'royal-cape') {
+    return (
+      <g stroke={INK} strokeWidth="3" strokeLinejoin="round" strokeLinecap="round">
+        <path d="M76 146 C58 154 50 176 48 198 Q110 210 172 198 C170 176 162 154 144 146 C128 140 92 140 76 146 Z" fill="#8E3B46" />
+        <path d="M51 193 Q110 205 169 193" fill="none" stroke="#E3C27A" strokeWidth="4.5" />
+        <path d="M88 143 Q110 154 132 143 L128 158 Q110 166 92 158 Z" fill="#E3C27A" strokeWidth="2.4" />
+        <circle cx="110" cy="155" r="4.5" fill="#B44A55" strokeWidth="2.4" />
+        <path d="M110 160 L110 198" fill="none" stroke="#6E2B34" strokeWidth="2.4" />
+      </g>
+    );
+  }
+
+  if (outfit === 'starlight-cloak') {
+    return (
+      <g stroke={INK} strokeWidth="3" strokeLinejoin="round" strokeLinecap="round">
+        <path d="M76 146 C58 154 50 176 48 198 Q110 210 172 198 C170 176 162 154 144 146 C128 140 92 140 76 146 Z" fill="#39406E" />
+        <path d="M51 193 Q110 205 169 193" fill="none" stroke="#E8D9A0" strokeWidth="4" />
+        <path d="M88 143 Q110 154 132 143 L128 158 Q110 166 92 158 Z" fill="#E8D9A0" strokeWidth="2.4" />
+        <polygon points={starPoints(110, 176, 11, 4.6)} fill="#F3E6B0" strokeWidth="2.2" />
+        <circle cx="80" cy="170" r="2.4" fill="#F3E6B0" stroke="none" />
+        <circle cx="142" cy="166" r="2.4" fill="#F3E6B0" stroke="none" />
+        <circle cx="70" cy="188" r="2" fill="#F3E6B0" stroke="none" />
+        <circle cx="150" cy="186" r="2" fill="#F3E6B0" stroke="none" />
+        <circle cx="94" cy="190" r="1.8" fill="#F3E6B0" stroke="none" />
+        <circle cx="128" cy="192" r="1.8" fill="#F3E6B0" stroke="none" />
+      </g>
+    );
+  }
+
+  if (outfit === 'golden-armor') {
+    return (
+      <g stroke={INK} strokeWidth="3" strokeLinejoin="round" strokeLinecap="round">
+        <path d="M72 150 C86 141 134 141 148 150 L154 192 Q110 202 66 192 Z" fill="#D9AE55" />
+        <path d="M84 152 Q110 162 136 152" fill="none" stroke="#F3E2B0" strokeWidth="2.4" />
+        <path d="M110 158 L110 198" fill="none" stroke="#A8812F" strokeWidth="2.4" />
+        <path d="M82 164 Q96 170 100 190 M138 164 Q124 170 120 190" fill="none" stroke="#A8812F" strokeWidth="2.2" />
+        <ellipse cx="68" cy="154" rx="10" ry="7" fill="#E3C27A" />
+        <ellipse cx="152" cy="154" rx="10" ry="7" fill="#E3C27A" />
+        <circle cx="110" cy="170" r="5" fill="#5C8D96" strokeWidth="2.4" />
+        <path d="M68 190 Q110 200 152 190" fill="none" stroke="#F3E2B0" strokeWidth="2.6" />
       </g>
     );
   }

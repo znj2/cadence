@@ -130,6 +130,23 @@ export interface FoodEntry {
   source: string;
 }
 
+export interface SavedMeal {
+  id: number;
+  name: string;
+  quantity: string;
+  calories: number;
+  protein: number;
+  carbs: number;
+  fats: number;
+  createdAt: string;
+}
+
+export interface LastExerciseLog {
+  date: string;
+  weight: number | null;
+  reps: string;
+}
+
 export interface NutritionGoals {
   calories: number | null;
   protein: number | null;
@@ -175,7 +192,23 @@ export interface WorkoutConsistency {
 export interface FitnessResponse {
   plan: WorkoutPlan[];
   consistency: WorkoutConsistency;
+  lastLogs: Record<string, LastExerciseLog>;
   date: string;
+}
+
+export interface WeeklyWrap {
+  start: string;
+  end: string;
+  isCurrent: boolean;
+  consistency: { percent: number | null; daysLogged: number };
+  study: {
+    minutes: number;
+    topSubject: { name: string; color: StudyColor; minutes: number } | null;
+  };
+  workout: { percent: number | null; completed: number; skipped: number; scheduled: number };
+  sleep: { avgHours: number | null; days: number };
+  screen: { avgMin: number | null; days: number };
+  companion: { level: number; streak: number };
 }
 
 export interface SessionResponse {
@@ -218,6 +251,7 @@ export type CompanionCategory = 'meal' | 'outfit' | 'haircut';
 export interface CompanionItem {
   id: string;
   category: CompanionCategory;
+  tier: 'basic' | 'premium' | 'legendary';
   name: string;
   description: string;
   cost: number;

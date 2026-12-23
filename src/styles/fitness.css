@@ -147,6 +147,15 @@
   line-height: 1.35;
   color: var(--ink);
 }
+.fit-ex-last {
+  margin-top: 3px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 1.4;
+  letter-spacing: -0.01em;
+  color: var(--muted);
+  opacity: 0.9;
+}
 .fit-tag {
   display: inline-flex;
   align-items: center;
@@ -887,6 +896,93 @@
 }
 .nut-goals-empty {
   padding: 22px 10px 8px;
+}
+
+.nut-saved-card .card-head {
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.nut-saved-list {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  max-height: 340px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.nut-saved-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+.nut-saved-row:last-child {
+  border-bottom: 0;
+  padding-bottom: 2px;
+}
+.nut-saved-main {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.nut-saved-name {
+  font-size: 12.5px;
+  font-weight: 590;
+  line-height: 1.35;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.nut-saved-meta {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+.nut-saved-macros {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 1.45;
+  color: var(--faint);
+  white-space: nowrap;
+}
+.nut-saved-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.nut-saved-log {
+  gap: 4px;
+  height: 30px;
+  padding: 0 10px;
+  font-size: 11.5px;
+}
+.nut-saved-empty {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 2px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.nut-saved-empty-wrap {
+  padding: 18px 10px 6px;
+}
+.nut-saved-state {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 12.5px;
 }
 
 /* ------------------------------ Responsive -------------------------------- */

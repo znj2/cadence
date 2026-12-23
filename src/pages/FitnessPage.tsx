@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   Apple,
   ArrowLeftRight,
+  Bookmark,
+  BookmarkPlus,
   Check,
   Dumbbell,
   Flame,
@@ -35,7 +37,9 @@ import type {
   FitnessResponse,
   FoodEntry,
   FoodEntryResponse,
+  LastExerciseLog,
   NutritionAiResponse,
+  SavedMeal,
   SessionResponse,
   WorkoutConsistency,
   WorkoutPlan,
@@ -86,6 +90,13 @@ function isRestName(name: string): boolean {
 function macroPercent(value: number, goal: number | null): number {
   if (!goal || goal <= 0) return 0;
   return Math.min(100, Math.max(0, (value / goal) * 100));
+}
+
+function formatLastLog(log: LastExerciseLog): string {
+  const weight = log.weight !== null ? `${formatNum(log.weight, Number.isInteger(log.weight) ? 0 : 1)}kg` : '';
+  const reps = log.reps.trim();
+  if (weight && reps) return `${weight} × ${reps}`;
+  return weight || reps;
 }
 
 interface FoodModalProps {
@@ -318,6 +329,7 @@ export function FitnessPage({ day, selectedDate, onDayUpdate }: FitnessPageProps
   const [consistency, setConsistency] = useState<WorkoutConsistency | null>(null);
   const [planLoading, setPlanLoading] = useState(true);
   const [planError, setPlanError] = useState<string | null>(null);
+  const [lastLogs, setLastLogs] = useState<Record<string, LastExerciseLog>>({});
   const [editingWeekday, setEditingWeekday] = useState(selectedWeekday);
   const [nameDraft, setNameDraft] = useState('');
   const [splitError, setSplitError] = useState<string | null>(null);
@@ -333,6 +345,7 @@ export function FitnessPage({ day, selectedDate, onDayUpdate }: FitnessPageProps
       const response = await api<FitnessResponse>(`/api/fitness?date=${selectedDate}`);
       setPlan(response.plan);
       setConsistency(response.consistency);
+      setLastLogs(response.lastLogs ?? {});
     } catch (loadError) {
       setPlanError(errorMessage(loadError));
     } finally {
@@ -740,6 +753,88 @@ export function FitnessPage({ day, selectedDate, onDayUpdate }: FitnessPageProps
   } | null>(null);
   const [foodBusy, setFoodBusy] = useState<string | null>(null);
   const [foodModal, setFoodModal] = useState<{ entry: FoodEntry | null } | null>(null);
+  const [savedMeals, setSavedMeals] = useState<SavedMeal[]>([]);
+  const [savedLoading, setSavedLoading] = useState(true);
+  const [savedError, setSavedError] = useState<string | null>(null);
+  const [savedBusy, setSavedBusy] = useState<string | null>(null);
+  const [savedRefresh, setSavedRefresh] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    setSavedLoading(true);
+    setSavedError(null);
+    api<{ meals: SavedMeal[] }>('/api/nutrition/saved')
+      .then((response) => {
+        if (!cancelled) setSavedMeals(response.meals);
+      })
+      .catch((error) => {
+        if (!cancelled) setSavedError(errorMessage(error));
+      })
+      .finally(() => {
+        if (!cancelled) setSavedLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [savedRefresh]);
+
+  async function saveFoodToSaved(entry: FoodEntry) {
+    if (savedBusy) return;
+    setSavedBusy(`save-${entry.id}`);
+    try {
+      const response = await api<{ meal: SavedMeal }>('/api/nutrition/saved', {
+        method: 'POST',
+        body: {
+          name: entry.name,
+          quantity: entry.quantity,
+          calories: entry.calories,
+          protein: entry.protein,
+          carbs: entry.carbs,
+          fats: entry.fats,
+        },
+      });
+      setSavedMeals((current) => [response.meal, ...current]);
+      notify(`${entry.name} saved to Saved Meals.`, 'success');
+    } catch (error) {
+      notify(errorMessage(error), 'error');
+    } finally {
+      setSavedBusy(null);
+    }
+  }
+
+  async function logSavedMeal(meal: SavedMeal) {
+    if (savedBusy) return;
+    setSavedBusy(`log-${meal.id}`);
+    try {
+      const response = await api<FoodEntryResponse>(`/api/nutrition/saved/${meal.id}/log`, {
+        method: 'POST',
+        body: { date: selectedDate },
+      });
+      onDayUpdate(response.day);
+      notify(
+        `${meal.name} logged for ${isToday(selectedDate) ? 'today' : formatMediumDate(selectedDate)}.`,
+        'success'
+      );
+    } catch (error) {
+      notify(errorMessage(error), 'error');
+    } finally {
+      setSavedBusy(null);
+    }
+  }
+
+  async function deleteSavedMeal(meal: SavedMeal) {
+    if (savedBusy) return;
+    setSavedBusy(`delete-saved-${meal.id}`);
+    try {
+      await api<{ ok: boolean }>(`/api/nutrition/saved/${meal.id}`, { method: 'DELETE' });
+      setSavedMeals((current) => current.filter((item) => item.id !== meal.id));
+      notify(`${meal.name} removed from Saved Meals.`, 'default');
+    } catch (error) {
+      notify(errorMessage(error), 'error');
+    } finally {
+      setSavedBusy(null);
+    }
+  }
 
   async function handleAgentSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -933,13 +1028,20 @@ export function FitnessPage({ day, selectedDate, onDayUpdate }: FitnessPageProps
                 </tr>
               </thead>
               <tbody>
-                {entries.map((entry, index) => (
+                {entries.map((entry, index) => {
+                  const lastLog = lastLogs[entry.name.trim().toLowerCase()];
+                  return (
                   <tr key={entry.id} className={entry.done ? 'is-done' : ''}>
                     <td>
                       <div className="fit-ex-name">
                         {entry.name}
                         {entry.planId === null && <span className="fit-tag">Added today</span>}
                       </div>
+                      {lastLog && (
+                        <div className="fit-ex-last" title={`Last logged on ${formatMediumDate(lastLog.date)}`}>
+                          Last: {formatLastLog(lastLog)}
+                        </div>
+                      )}
                       <div className="fit-ex-actions">
                         <button type="button" className="link-btn" onClick={() => openSwap(index)}>
                           <ArrowLeftRight size={12} aria-hidden="true" />
@@ -1005,7 +1107,8 @@ export function FitnessPage({ day, selectedDate, onDayUpdate }: FitnessPageProps
                       </button>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -1447,7 +1550,11 @@ export function FitnessPage({ day, selectedDate, onDayUpdate }: FitnessPageProps
                         <span className="nut-food-name">{item.name}</span>
                         <span className="nut-food-meta">
                           {item.quantity ? `${item.quantity} · ` : ''}
-                          {item.source === 'ai' ? 'Agent estimate' : 'Added by hand'}
+                          {item.source === 'ai'
+                            ? 'Agent estimate'
+                            : item.source === 'saved'
+                              ? 'Saved meal'
+                              : 'Added by hand'}
                         </span>
                       </div>
                       <div className="nut-food-macros">
@@ -1457,6 +1564,20 @@ export function FitnessPage({ day, selectedDate, onDayUpdate }: FitnessPageProps
                         <span>F {formatNum(item.fats, 1)}g</span>
                       </div>
                       <div className="nut-food-actions">
+                        <button
+                          type="button"
+                          className="icon-btn icon-btn-sm"
+                          onClick={() => void saveFoodToSaved(item)}
+                          disabled={savedBusy === `save-${item.id}`}
+                          aria-label={`Save ${item.name} to Saved Meals`}
+                          title="Save to Saved Meals"
+                        >
+                          {savedBusy === `save-${item.id}` ? (
+                            <Loader2 size={14} className="spin" />
+                          ) : (
+                            <BookmarkPlus size={14} />
+                          )}
+                        </button>
                         <button
                           type="button"
                           className="icon-btn icon-btn-sm"
@@ -1605,6 +1726,98 @@ export function FitnessPage({ day, selectedDate, onDayUpdate }: FitnessPageProps
                   Set nutrition goals
                 </button>
               </div>
+            )}
+          </section>
+
+          <section className="card nut-saved-card" aria-labelledby="nut-saved-title">
+            <div className="card-head">
+              <div className="card-title-wrap">
+                <span className="card-icon" aria-hidden="true">
+                  <Bookmark size={17} />
+                </span>
+                <div>
+                  <h2 id="nut-saved-title" className="card-title">
+                    Saved Meals
+                  </h2>
+                  <p className="card-sub">Save a meal once, then log it again in one click.</p>
+                </div>
+              </div>
+              {savedMeals.length > 0 && (
+                <span className="count-pill">
+                  {savedMeals.length} {savedMeals.length === 1 ? 'meal' : 'meals'}
+                </span>
+              )}
+            </div>
+            {savedError && savedMeals.length === 0 && !savedLoading ? (
+              <div className="nut-saved-state" role="alert">
+                <span>{savedError}</span>
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => setSavedRefresh((value) => value + 1)}>
+                  <RotateCw size={13} aria-hidden="true" />
+                  Try again
+                </button>
+              </div>
+            ) : savedLoading && savedMeals.length === 0 ? (
+              <p className="nut-saved-empty">
+                <Loader2 size={14} className="spin" aria-hidden="true" /> Loading saved meals…
+              </p>
+            ) : savedMeals.length === 0 ? (
+              <div className="card-empty nut-saved-empty-wrap">
+                <span className="empty-icon" aria-hidden="true">
+                  <Bookmark size={22} />
+                </span>
+                <p className="empty-title">No saved meals yet</p>
+                <p className="empty-text">
+                  Tap the bookmark icon on any logged food item. It lands here with its calories and macros, ready to log
+                  again on another day.
+                </p>
+              </div>
+            ) : (
+              <ul className="nut-saved-list">
+                {savedMeals.map((meal) => (
+                  <li key={meal.id} className="nut-saved-row">
+                    <div className="nut-saved-main">
+                      <span className="nut-saved-name">{meal.name}</span>
+                      <span className="nut-saved-meta">
+                        {meal.quantity ? `${meal.quantity} · ` : ''}
+                        {Math.round(meal.calories)} kcal
+                      </span>
+                      <span className="nut-saved-macros">
+                        P {formatNum(meal.protein, 1)}g · C {formatNum(meal.carbs, 1)}g · F {formatNum(meal.fats, 1)}g
+                      </span>
+                    </div>
+                    <div className="nut-saved-actions">
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm nut-saved-log"
+                        onClick={() => void logSavedMeal(meal)}
+                        disabled={savedBusy !== null}
+                        title={`Log ${meal.name} on ${formatMediumDate(selectedDate)}`}
+                      >
+                        {savedBusy === `log-${meal.id}` ? (
+                          <Loader2 size={13} className="spin" aria-hidden="true" />
+                        ) : (
+                          <Plus size={13} aria-hidden="true" />
+                        )}
+                        Log
+                      </button>
+                      <button
+                        type="button"
+                        className="icon-btn icon-btn-sm btn-danger-text"
+                        onClick={() => void deleteSavedMeal(meal)}
+                        disabled={savedBusy !== null}
+                        aria-label={`Remove ${meal.name} from Saved Meals`}
+                        title="Remove saved meal"
+                      >
+                        {savedBusy === `delete-saved-${meal.id}` ? (
+                          <Loader2 size={14} className="spin" />
+                        ) : (
+                          <Trash2 size={14} />
+                        )}
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
             )}
           </section>
         </aside>

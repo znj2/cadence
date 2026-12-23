@@ -4,6 +4,7 @@
 
 :root[data-theme='light'] {
   --wk-subline: #efeee8;
+  --wk-quarter: #f6f5f1;
   --wk-today: rgba(63, 110, 88, 0.035);
   --wk-selected: rgba(63, 110, 88, 0.06);
   --wk-hover: rgba(63, 110, 88, 0.04);
@@ -14,6 +15,7 @@
 }
 :root[data-theme='dark'] {
   --wk-subline: #1e1e1c;
+  --wk-quarter: #181817;
   --wk-today: rgba(140, 183, 160, 0.04);
   --wk-selected: rgba(140, 183, 160, 0.07);
   --wk-hover: rgba(140, 183, 160, 0.05);
@@ -289,6 +291,13 @@
       transparent calc(24px - 1px),
       var(--wk-subline) calc(24px - 1px),
       var(--wk-subline) 24px
+    ),
+    repeating-linear-gradient(
+      to bottom,
+      transparent 0,
+      transparent calc(12px - 1px),
+      var(--wk-quarter) calc(12px - 1px),
+      var(--wk-quarter) 12px
     );
   cursor: crosshair;
   touch-action: pan-x pan-y;
@@ -858,6 +867,98 @@
   .tomorrow-grid {
     grid-template-columns: 1fr;
   }
+}
+
+/* -------------------------------- Scratchpad ------------------------------ */
+
+.scratchpad-card .card-head {
+  flex-wrap: wrap;
+  gap: 10px 14px;
+}
+.scratchpad-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  flex-shrink: 0;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  transition: color 0.2s ease, border-color 0.2s ease, background-color 0.2s ease;
+}
+.scratchpad-status[data-state='saved'] {
+  border-color: transparent;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+.scratchpad-status[data-state='error'] {
+  border-color: transparent;
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.scratchpad-time {
+  color: var(--faint);
+  font-weight: 450;
+}
+.scratchpad-status[data-state='saved'] .scratchpad-time {
+  color: var(--accent-ink);
+  opacity: 0.7;
+}
+.scratchpad-input {
+  display: block;
+  width: 100%;
+  min-height: 132px;
+  padding: 12px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--surface-2);
+  font: inherit;
+  font-size: 13.5px;
+  line-height: 1.65;
+  color: var(--ink);
+  resize: vertical;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+}
+.scratchpad-input::placeholder {
+  color: var(--faint);
+}
+.scratchpad-input:hover {
+  border-color: var(--faint);
+}
+.scratchpad-input:focus {
+  outline: none;
+  border-color: var(--focus);
+  background: var(--surface);
+  box-shadow: 0 0 0 3px var(--focus-ring);
+}
+.scratchpad-loading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 18px 4px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.scratchpad-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 10px;
+  padding: 9px 11px;
+  border-radius: 9px;
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 12.5px;
+  font-weight: 500;
 }
 
 @media (prefers-reduced-motion: reduce) {

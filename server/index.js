@@ -12,7 +12,9 @@ import {
   buildAnalytics,
   buildDay,
   buildExerciseProgression,
+  buildLastExerciseLogs,
   buildStats,
+  buildWeeklyWrap,
   computeWorkoutConsistency,
   getSettings,
   getWeeklyPlan,
@@ -193,7 +195,9 @@ app.post('/api/auth/login', (req, res) => {
   if (typeof username !== 'string' || typeof password !== 'string') {
     throw new HttpError(400, 'Enter your username and password.');
   }
-  const user = db.prepare('SELECT id, username, password_hash FROM users WHERE username = ?').get(username.trim());
+  const user = db
+    .prepare('SELECT id, username, password_hash FROM users WHERE username = ? COLLATE NOCASE')
+    .get(username.trim());
   if (!user || !verifyPassword(password, user.password_hash)) {
     throw new HttpError(401, 'Incorrect username or password.');
   }
@@ -633,6 +637,30 @@ app.get('/api/planning/week', (req, res) => {
   res.json({ start, end, blocks });
 });
 
+const MAX_SCRATCHPAD_CHARS = 20000;
+
+app.get('/api/planning/notes', (req, res) => {
+  const row = db
+    .prepare('SELECT content, updated_at FROM planning_notes WHERE user_id = ?')
+    .get(req.user.id);
+  res.json({ content: row?.content ?? '', updatedAt: row?.updated_at ?? null });
+});
+
+app.put('/api/planning/notes', (req, res) => {
+  const userId = req.user.id;
+  const content = req.body?.content;
+  if (typeof content !== 'string') throw new HttpError(400, 'Notes must be text.');
+  if (content.length > MAX_SCRATCHPAD_CHARS) {
+    throw new HttpError(400, `Notes must be ${MAX_SCRATCHPAD_CHARS} characters or fewer.`);
+  }
+  const now = nowIso();
+  db.prepare(
+    `INSERT INTO planning_notes (user_id, content, updated_at) VALUES (?, ?, ?)
+     ON CONFLICT(user_id) DO UPDATE SET content = excluded.content, updated_at = excluded.updated_at`
+  ).run(userId, content, now);
+  res.json({ content, updatedAt: now });
+});
+
 app.post('/api/planning', (req, res) => {
   const userId = req.user.id;
   const date = requireDate(req.body?.date);
@@ -926,6 +954,7 @@ app.get('/api/fitness', (req, res) => {
   res.json({
     plan: getWeeklyPlan(req.user.id),
     consistency: computeWorkoutConsistency(req.user.id, date),
+    lastLogs: buildLastExerciseLogs(req.user.id, date),
     date,
   });
 });
@@ -1194,6 +1223,76 @@ app.delete('/api/nutrition/entries/:id', (req, res) => {
   res.json({ day: buildDay(userId, date) });
 });
 
+/* ---------------------------- Saved meals --------------------------- */
+
+function savedMealFromRow(row) {
+  return {
+    id: row.id,
+    name: row.name,
+    quantity: row.quantity || '',
+    calories: Math.round(Number(row.calories) * 10) / 10,
+    protein: Math.round(Number(row.protein) * 10) / 10,
+    carbs: Math.round(Number(row.carbs) * 10) / 10,
+    fats: Math.round(Number(row.fats) * 10) / 10,
+    createdAt: row.created_at,
+  };
+}
+
+app.get('/api/nutrition/saved', (req, res) => {
+  const rows = db
+    .prepare('SELECT * FROM saved_meals WHERE user_id = ? ORDER BY id DESC')
+    .all(req.user.id);
+  res.json({ meals: rows.map(savedMealFromRow) });
+});
+
+app.post('/api/nutrition/saved', (req, res) => {
+  const userId = req.user.id;
+  const body = req.body || {};
+  const name = requireString(body.name, 'Meal name', { max: 80 });
+  const macros = normalizeFoodNumbers(body);
+  const count = db.prepare('SELECT COUNT(*) AS count FROM saved_meals WHERE user_id = ?').get(userId).count;
+  if (count >= 200) throw new HttpError(400, 'You can keep up to 200 saved meals.');
+  const now = nowIso();
+  const result = db
+    .prepare(
+      `INSERT INTO saved_meals (user_id, name, quantity, calories, protein, carbs, fats, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+    .run(userId, name, macros.quantity, macros.calories, macros.protein, macros.carbs, macros.fats, now);
+  const row = db
+    .prepare('SELECT * FROM saved_meals WHERE id = ? AND user_id = ?')
+    .get(Number(result.lastInsertRowid), userId);
+  res.status(201).json({ meal: savedMealFromRow(row) });
+});
+
+app.delete('/api/nutrition/saved/:id', (req, res) => {
+  const userId = req.user.id;
+  const id = parseId(req.params.id, 'saved meal');
+  const existing = db.prepare('SELECT id FROM saved_meals WHERE id = ? AND user_id = ?').get(id, userId);
+  if (!existing) throw new HttpError(404, 'Saved meal not found.');
+  db.prepare('DELETE FROM saved_meals WHERE id = ? AND user_id = ?').run(id, userId);
+  res.json({ ok: true, id });
+});
+
+app.post('/api/nutrition/saved/:id/log', (req, res) => {
+  const userId = req.user.id;
+  const id = parseId(req.params.id, 'saved meal');
+  const date = requireDate(req.body?.date);
+  const meal = db.prepare('SELECT * FROM saved_meals WHERE id = ? AND user_id = ?').get(id, userId);
+  if (!meal) throw new HttpError(404, 'Saved meal not found.');
+  const now = nowIso();
+  const result = db
+    .prepare(
+      `INSERT INTO food_entries (user_id, date, name, quantity, calories, protein, carbs, fats, source, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'saved', ?, ?)`
+    )
+    .run(userId, date, meal.name, meal.quantity || '', meal.calories, meal.protein, meal.carbs, meal.fats, now, now);
+  const row = db
+    .prepare('SELECT * FROM food_entries WHERE id = ? AND user_id = ?')
+    .get(Number(result.lastInsertRowid), userId);
+  res.status(201).json({ day: buildDay(userId, date), entry: foodFromRow(row) });
+});
+
 /* ---------------------------- Companion ---------------------------- */
 
 app.get('/api/companion', (req, res) => {
@@ -1319,6 +1418,127 @@ app.get('/api/stats', (req, res) => {
 app.get('/api/analytics', (req, res) => {
   const end = requireDate(req.query.end, 'end date');
   res.json(buildAnalytics(req.user.id, end));
+});
+
+app.get('/api/weekly-wrap', (req, res) => {
+  const start = req.query.start === undefined ? todayKey() : requireDate(req.query.start, 'week start');
+  res.json({ wrap: buildWeeklyWrap(req.user.id, start) });
+});
+
+function safeJsonArray(raw) {
+  try {
+    const parsed = JSON.parse(raw || '[]');
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+app.get('/api/export', (req, res) => {
+  const userId = req.user.id;
+  const notesRow = db
+    .prepare('SELECT content, updated_at FROM planning_notes WHERE user_id = ?')
+    .get(userId);
+  const companion = getCompanion(userId);
+  res.json({
+    app: 'Cadence',
+    exportedAt: nowIso(),
+    user: { id: req.user.id, username: req.user.username },
+    settings: getSettings(userId),
+    habits: db
+      .prepare('SELECT id, name, created_date AS createdDate, created_at AS createdAt FROM habits WHERE user_id = ? ORDER BY id ASC')
+      .all(userId),
+    habitLogs: db
+      .prepare(
+        `SELECT l.habit_id AS habitId, l.date, l.done FROM habit_logs l
+         JOIN habits h ON h.id = l.habit_id WHERE h.user_id = ? ORDER BY l.date ASC, l.habit_id ASC`
+      )
+      .all(userId)
+      .map((row) => ({ habitId: row.habitId, date: row.date, done: Number(row.done) === 1 })),
+    dayLogs: db
+      .prepare(
+        `SELECT date, water_ml AS waterMl, reading_pages AS readingPages, sleep_hours AS sleepHours,
+                screen_actual_min AS screenActualMin, nutrition_meals AS nutritionMeals, rest_day AS restDay,
+                completed_exercise_ids AS completedExerciseIds, updated_at AS updatedAt
+         FROM day_logs WHERE user_id = ? ORDER BY date ASC`
+      )
+      .all(userId)
+      .map((row) => ({
+        ...row,
+        restDay: Number(row.restDay) === 1,
+        completedExerciseIds: safeJsonArray(row.completedExerciseIds),
+      })),
+    studySubjects: db
+      .prepare('SELECT id, name, color, created_at AS createdAt FROM study_subjects WHERE user_id = ? ORDER BY id ASC')
+      .all(userId),
+    studySessions: db
+      .prepare(
+        `SELECT id, date, minutes, label, subject_id AS subjectId, subject_name AS subjectName,
+                subject_color AS subjectColor, mode, created_at AS createdAt
+         FROM study_sessions WHERE user_id = ? ORDER BY date ASC, id ASC`
+      )
+      .all(userId),
+    calendarEvents: db
+      .prepare('SELECT id, date, title, kind, created_at AS createdAt FROM calendar_events WHERE user_id = ? ORDER BY date ASC, id ASC')
+      .all(userId),
+    planningTasks: db
+      .prepare(
+        `SELECT id, plan_date AS date, title, position, done, created_at AS createdAt
+         FROM planning_tasks WHERE user_id = ? ORDER BY plan_date ASC, position ASC, id ASC`
+      )
+      .all(userId)
+      .map((row) => ({ ...row, done: Number(row.done) === 1 })),
+    planningBlocks: db
+      .prepare(
+        `SELECT id, date, title, start_time AS startTime, end_time AS endTime, category, notes
+         FROM planning_blocks WHERE user_id = ? ORDER BY date ASC, start_time ASC, id ASC`
+      )
+      .all(userId),
+    planningNotes: { content: notesRow?.content ?? '', updatedAt: notesRow?.updated_at ?? null },
+    foodEntries: db
+      .prepare(
+        `SELECT id, date, name, quantity, calories, protein, carbs, fats, source, created_at AS createdAt
+         FROM food_entries WHERE user_id = ? ORDER BY date ASC, id ASC`
+      )
+      .all(userId),
+    savedMeals: db
+      .prepare(
+        `SELECT id, name, quantity, calories, protein, carbs, fats, created_at AS createdAt
+         FROM saved_meals WHERE user_id = ? ORDER BY id ASC`
+      )
+      .all(userId),
+    workoutPlans: db
+      .prepare('SELECT weekday, split_name AS splitName, exercises, updated_at AS updatedAt FROM workout_plans WHERE user_id = ? ORDER BY weekday ASC')
+      .all(userId)
+      .map((row) => ({ ...row, exercises: safeJsonArray(row.exercises) })),
+    workoutSessions: db
+      .prepare(
+        `SELECT date, split_name AS splitName, exercises, completed, skipped, updated_at AS updatedAt
+         FROM workout_sessions WHERE user_id = ? ORDER BY date ASC`
+      )
+      .all(userId)
+      .map((row) => ({
+        ...row,
+        exercises: safeJsonArray(row.exercises),
+        completed: Number(row.completed) === 1,
+        skipped: Number(row.skipped) === 1,
+      })),
+    companion: {
+      type: companion.type,
+      xp: companion.xp,
+      coins: companion.coins,
+      level: companion.level,
+      outfit: companion.outfit,
+      haircut: companion.haircut,
+      lastMeal: companion.lastMeal,
+      unlocks: db
+        .prepare('SELECT item_id AS itemId, unlocked_at AS unlockedAt FROM companion_unlocks WHERE user_id = ? ORDER BY unlocked_at ASC')
+        .all(userId),
+      rewards: db
+        .prepare('SELECT date, xp, coins, awarded_at AS awardedAt FROM companion_rewards WHERE user_id = ? ORDER BY date ASC')
+        .all(userId),
+    },
+  });
 });
 
 /* --------------------------- API fallbacks ------------------------- */

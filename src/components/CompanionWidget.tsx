@@ -1,16 +1,28 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Beef,
+  Candy,
   Check,
   Circle,
   CircleDot,
   Cloud,
   Coins,
+  Crown,
+  Croissant,
   Fish,
+  Flame,
+  Gem,
+  IceCreamBowl,
+  Sandwich,
+  Scissors,
   Shirt,
   Soup,
+  Sparkles,
+  Star,
   Triangle,
   Utensils,
   Waves,
+  Wind,
   X,
   Zap,
   type LucideIcon,
@@ -40,6 +52,36 @@ const ITEM_ICONS: Record<string, LucideIcon> = {
   fluffy: Cloud,
   topknot: CircleDot,
   mohawk: Zap,
+  candy: Candy,
+  croissant: Croissant,
+  sushi: Fish,
+  icecream: IceCreamBowl,
+  bento: Sandwich,
+  hotpot: Soup,
+  golden: Sparkles,
+  crown: Crown,
+  steak: Beef,
+  dragon: Flame,
+  denim: Shirt,
+  tracksuit: Shirt,
+  sweater: Shirt,
+  trench: Shirt,
+  cape: Crown,
+  starlight: Sparkles,
+  armor: Gem,
+  bob: Scissors,
+  spiky: Zap,
+  ponytail: Wind,
+  braids: Scissors,
+  royalcrown: Crown,
+  halo: Star,
+  horn: Flame,
+};
+
+const TIER_LABELS: Record<CompanionItem['tier'], string> = {
+  basic: 'Basic',
+  premium: 'Premium',
+  legendary: 'Legendary',
 };
 
 const TABS: { key: CompanionCategory; label: string }[] = [
@@ -354,7 +396,12 @@ export function CompanionWidget({
                       <Icon size={19} />
                     </span>
                     <div className="shop-item-copy">
-                      <span className="shop-item-name">{item.name}</span>
+                      <span className="shop-item-name-row">
+                        <span className="shop-item-name">{item.name}</span>
+                        {item.tier !== 'basic' && (
+                          <span className={`shop-tier is-${item.tier}`}>{TIER_LABELS[item.tier]}</span>
+                        )}
+                      </span>
                       <span className="shop-item-desc">{item.description}</span>
                     </div>
                     {owned ? (

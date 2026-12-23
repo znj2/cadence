@@ -198,6 +198,25 @@ db.exec(`
     unlocked_at TEXT NOT NULL,
     PRIMARY KEY (user_id, item_id)
   );
+
+  CREATE TABLE IF NOT EXISTS planning_notes (
+    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    content TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS saved_meals (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    quantity TEXT NOT NULL DEFAULT '',
+    calories REAL NOT NULL DEFAULT 0,
+    protein REAL NOT NULL DEFAULT 0,
+    carbs REAL NOT NULL DEFAULT 0,
+    fats REAL NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_saved_meals_user ON saved_meals(user_id);
 `);
 
 // Add newer study-session columns to databases created before they existed.
@@ -241,9 +260,27 @@ const insertUser = db.prepare('INSERT INTO users (username, password_hash, creat
 const ensureSettings = db.prepare('INSERT OR IGNORE INTO settings (user_id, updated_at) VALUES (?, ?)');
 const ensureCompanion = db.prepare('INSERT OR IGNORE INTO companion (user_id, updated_at) VALUES (?, ?)');
 
+// The original znj / snj profiles become Zoya / Sehar. The user id stays the same,
+// so every habit, log, block and companion unlock stays with the same person.
+const PROFILE_RENAMES = [
+  { from: 'znj', to: 'Zoya' },
+  { from: 'snj', to: 'Sehar' },
+];
+
 db.exec('BEGIN');
 try {
-  for (const username of ['znj', 'snj']) {
+  for (const { from, to } of PROFILE_RENAMES) {
+    const legacy = findUser.get(from);
+    const existing = findUser.get(to);
+    if (legacy && !existing) {
+      db.prepare('UPDATE users SET username = ?, password_hash = ? WHERE id = ?').run(
+        to,
+        hashPassword(to),
+        legacy.id
+      );
+    }
+  }
+  for (const username of ['Zoya', 'Sehar']) {
     let user = findUser.get(username);
     if (!user) {
       insertUser.run(username, hashPassword(username), new Date().toISOString());

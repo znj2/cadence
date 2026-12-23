@@ -21,6 +21,7 @@ import {
   Loader2,
   Plus,
   RotateCw,
+  StickyNote,
   Trash2,
 } from 'lucide-react';
 import { api, errorMessage } from '../api';
@@ -81,7 +82,7 @@ const MONTH_WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const WEEK_START_MIN = 6 * 60;
 const WEEK_END_MIN = 23 * 60;
 const WK_HOUR_PX = 48;
-const SNAP_MIN = 30;
+const SNAP_MIN = 15;
 
 interface BlockDraft {
   id: number | null;
@@ -430,6 +431,15 @@ export function PlanningPage({ day, selectedDate, onDayUpdate, onSelectDate }: P
   const [todayDraft, setTodayDraft] = useState('');
   const [tomorrowDraft, setTomorrowDraft] = useState('');
 
+  // Scratchpad notes state (auto-saved per profile).
+  const [noteText, setNoteText] = useState('');
+  const [noteStatus, setNoteStatus] = useState<'loading' | 'idle' | 'dirty' | 'saving' | 'saved' | 'error'>('loading');
+  const [noteError, setNoteError] = useState<string | null>(null);
+  const [noteSavedAt, setNoteSavedAt] = useState<string | null>(null);
+  const noteTextRef = useRef('');
+  const lastSavedNoteRef = useRef<string | null>(null);
+  const noteTimerRef = useRef<number | null>(null);
+
   const weekDays = useMemo(() => Array.from({ length: 7 }, (_, index) => addDaysKey(weekStart, index)), [weekStart]);
   const weekEnd = weekDays[6];
   const blocksByDate = useMemo(() => {
@@ -559,6 +569,35 @@ export function PlanningPage({ day, selectedDate, onDayUpdate, onSelectDate }: P
       controller.abort();
     };
   }, [selectedDate, tomorrowDate, taskRefresh]);
+
+  // Load this profile's scratchpad once.
+  useEffect(() => {
+    let cancelled = false;
+    api<{ content: string; updatedAt: string | null }>('/api/planning/notes')
+      .then((response) => {
+        if (cancelled) return;
+        noteTextRef.current = response.content;
+        lastSavedNoteRef.current = response.content;
+        setNoteText(response.content);
+        setNoteSavedAt(response.updatedAt);
+        setNoteStatus(response.content ? 'saved' : 'idle');
+      })
+      .catch((error) => {
+        if (cancelled) return;
+        setNoteError(errorMessage(error));
+        setNoteStatus('error');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(
+    () => () => {
+      if (noteTimerRef.current !== null) window.clearTimeout(noteTimerRef.current);
+    },
+    []
+  );
 
   function goWeek(delta: number) {
     const next = addDaysKey(weekStart, delta * 7);
@@ -763,6 +802,62 @@ export function PlanningPage({ day, selectedDate, onDayUpdate, onSelectDate }: P
       setEventBusy(false);
     }
   }
+
+  /* ------------------------------ Scratchpad ------------------------------- */
+
+  async function flushNotes() {
+    if (noteTimerRef.current !== null) {
+      window.clearTimeout(noteTimerRef.current);
+      noteTimerRef.current = null;
+    }
+    const text = noteTextRef.current;
+    if (lastSavedNoteRef.current === null || text === lastSavedNoteRef.current) return;
+    setNoteStatus('saving');
+    setNoteError(null);
+    try {
+      const response = await api<{ content: string; updatedAt: string }>('/api/planning/notes', {
+        method: 'PUT',
+        body: { content: text },
+      });
+      lastSavedNoteRef.current = text;
+      setNoteSavedAt(response.updatedAt);
+      if (noteTextRef.current === text) {
+        setNoteStatus('saved');
+      } else {
+        // More text arrived while saving: keep the indicator busy and save again.
+        setNoteStatus('dirty');
+        noteTimerRef.current = window.setTimeout(() => void flushNotes(), 500);
+      }
+    } catch (error) {
+      setNoteError(errorMessage(error));
+      setNoteStatus('error');
+    }
+  }
+
+  function handleNoteChange(value: string) {
+    noteTextRef.current = value;
+    setNoteText(value);
+    if (lastSavedNoteRef.current === null) return;
+    if (value === lastSavedNoteRef.current) {
+      setNoteStatus('saved');
+      return;
+    }
+    setNoteStatus('dirty');
+    setNoteError(null);
+    if (noteTimerRef.current !== null) window.clearTimeout(noteTimerRef.current);
+    noteTimerRef.current = window.setTimeout(() => void flushNotes(), 700);
+  }
+
+  const noteStatusLabel =
+    noteStatus === 'saving' || noteStatus === 'dirty'
+      ? 'Saving…'
+      : noteStatus === 'saved'
+        ? 'Saved'
+        : noteStatus === 'error'
+          ? 'Not saved'
+          : noteStatus === 'loading'
+            ? 'Loading…'
+            : 'Auto-saves';
 
   /* -------------------------------- Tasks ---------------------------------- */
 
@@ -1159,6 +1254,61 @@ export function PlanningPage({ day, selectedDate, onDayUpdate, onSelectDate }: P
         )}
       </section>
 
+      <section className="card scratchpad-card" aria-labelledby="scratchpad-title">
+        <div className="card-head">
+          <div className="card-title-wrap">
+            <span className="card-icon" aria-hidden="true">
+              <StickyNote size={17} />
+            </span>
+            <div>
+              <h2 id="scratchpad-title" className="card-title">
+                Scratchpad
+              </h2>
+              <p className="card-sub">Quick notes, brain-dumps and reminders. Every change saves to your profile.</p>
+            </div>
+          </div>
+          <span className="scratchpad-status" data-state={noteStatus} role="status" aria-live="polite">
+            {noteStatus === 'saving' || noteStatus === 'dirty' || noteStatus === 'loading' ? (
+              <Loader2 size={12} className="spin" aria-hidden="true" />
+            ) : noteStatus === 'saved' ? (
+              <Check size={12} aria-hidden="true" />
+            ) : null}
+            {noteStatusLabel}
+            {noteStatus === 'saved' && noteSavedAt ? (
+              <span className="scratchpad-time">
+                {new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' }).format(new Date(noteSavedAt))}
+              </span>
+            ) : null}
+          </span>
+        </div>
+        {noteStatus === 'loading' ? (
+          <div className="scratchpad-loading" role="status">
+            <Loader2 size={15} className="spin" aria-hidden="true" />
+            Loading your notes…
+          </div>
+        ) : (
+          <textarea
+            className="scratchpad-input"
+            value={noteText}
+            onChange={(event) => handleNoteChange(event.target.value)}
+            onBlur={() => void flushNotes()}
+            placeholder="Brain-dump here… ideas, reminders, anything you want to remember."
+            aria-label="Scratchpad notes"
+            maxLength={20000}
+            rows={6}
+          />
+        )}
+        {noteStatus === 'error' && noteError && (
+          <div className="scratchpad-error" role="alert">
+            <span>{noteError}</span>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => void flushNotes()}>
+              <RotateCw size={13} aria-hidden="true" />
+              Try again
+            </button>
+          </div>
+        )}
+      </section>
+
       <section className="card tomorrow-card" aria-labelledby="tomorrow-title">
         <div className="card-head">
           <div className="card-title-wrap">
@@ -1380,7 +1530,7 @@ export function PlanningPage({ day, selectedDate, onDayUpdate, onSelectDate }: P
                     type="time"
                     value={blockDraft.startTime}
                     min="06:00"
-                    max="22:30"
+                    max="22:45"
                     step={900}
                     onChange={(event) => handleBlockStartChange(event.target.value)}
                     disabled={blockBusy}
@@ -1393,7 +1543,7 @@ export function PlanningPage({ day, selectedDate, onDayUpdate, onSelectDate }: P
                   <input
                     type="time"
                     value={blockDraft.endTime}
-                    min="06:30"
+                    min="06:15"
                     max="23:00"
                     step={900}
                     onChange={(event) => patchBlock({ endTime: event.target.value })}

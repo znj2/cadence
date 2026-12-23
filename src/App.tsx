@@ -338,7 +338,7 @@ function AppContent() {
                 <FitnessPage day={day} selectedDate={selectedDate} onDayUpdate={applyDay} />
               </div>
               <div className={`page-host ${page === 'stats' ? 'is-active' : ''}`} hidden={page !== 'stats'}>
-                <StatsPage active={page === 'stats'} selectedDate={selectedDate} day={day} />
+                <StatsPage active={page === 'stats'} selectedDate={selectedDate} day={day} username={user.username} />
               </div>
             </>
           )}
