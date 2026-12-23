@@ -37,6 +37,34 @@ export function isRestSplitName(name) {
   return clean === 'rest' || clean === 'rest day';
 }
 
+// Names that read as cardio or timed work. The UI also lets the user switch any
+// exercise between Strength and Cardio, and that stored choice always wins.
+const CARDIO_TOKENS = new Set([
+  'run', 'running', 'jog', 'jogging', 'sprint', 'sprints', 'sprinting',
+  'rowing', 'cycling', 'cycle', 'bike', 'biking', 'spin',
+  'swimming', 'swim', 'walking', 'walk', 'plank', 'planks',
+  'elliptical', 'treadmill', 'hiking', 'hike', 'skipping', 'cardio', 'aerobics', 'stairmaster',
+]);
+const CARDIO_PHRASES = ['jump rope', 'stair climber', 'stair master', 'assault bike', 'air bike', 'rowing machine', 'exercise bike'];
+const STRENGTH_HINTS = new Set([
+  'lunge', 'lunges', 'squat', 'squats', 'press', 'curl', 'curls', 'extension', 'extensions',
+  'raise', 'raises', 'fly', 'flyes', 'deadlift', 'deadlifts', 'bench', 'pushup', 'pushups', 'pullup', 'pullups',
+]);
+
+export function isCardioExerciseName(name) {
+  const clean = String(name || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  if (!clean) return false;
+  const tokens = clean.split(/[^a-z]+/).filter(Boolean);
+  if (tokens.some((token) => STRENGTH_HINTS.has(token))) return false;
+  if (CARDIO_PHRASES.some((phrase) => clean.includes(phrase))) return true;
+  return tokens.some((token) => CARDIO_TOKENS.has(token));
+}
+
+export function normalizeExerciseTracking(value, name) {
+  if (value === 'cardio' || value === 'strength') return value;
+  return isCardioExerciseName(name) ? 'cardio' : 'strength';
+}
+
 function startOfWeek(dateKey) {
   const weekday = weekdayForDate(dateKey);
   const offset = (weekday + 6) % 7; // Monday = 0
@@ -71,20 +99,76 @@ function nullableNumber(value) {
   return Number.isFinite(number) ? number : null;
 }
 
+function parsePlanExercises(raw) {
+  return parseExercises(raw)
+    .filter((entry) => entry && typeof entry === 'object')
+    .map((entry, index) => {
+      const name = typeof entry.name === 'string' && entry.name.trim() ? entry.name.trim() : 'Exercise';
+      const tracking = normalizeExerciseTracking(entry.tracking, name);
+      const id = typeof entry.id === 'string' && entry.id ? entry.id : `ex-${index}`;
+      if (tracking === 'cardio') {
+        return {
+          id,
+          name,
+          tracking,
+          sets: 0,
+          reps: '',
+          distance: typeof entry.distance === 'string' ? entry.distance.trim().slice(0, 20) : '',
+          duration: typeof entry.duration === 'string' ? entry.duration.trim().slice(0, 20) : '',
+        };
+      }
+      const sets = Number(entry.sets);
+      return {
+        id,
+        name,
+        tracking,
+        sets: Number.isFinite(sets) && sets > 0 ? Math.round(sets) : 3,
+        reps: typeof entry.reps === 'string' && entry.reps.trim() ? entry.reps.trim().slice(0, 20) : '8-12',
+        distance: '',
+        duration: '',
+      };
+    });
+}
+
 function normalizeStoredSessionExercises(raw) {
   return parseExercises(raw)
     .filter((entry) => entry && typeof entry === 'object')
     .map((entry, index) => {
+      const name = typeof entry.name === 'string' && entry.name.trim() ? entry.name.trim() : 'Exercise';
+      const tracking = normalizeExerciseTracking(entry.tracking, name);
       const targetSets = Number(entry.targetSets ?? entry.sets);
       const weight = nullableNumber(entry.weight);
-      return {
+      const reps = typeof entry.reps === 'string' ? entry.reps : '';
+      const base = {
         id: typeof entry.id === 'string' && entry.id ? entry.id : `ex-${index}`,
         planId: typeof entry.planId === 'string' && entry.planId ? entry.planId : null,
-        name: typeof entry.name === 'string' && entry.name.trim() ? entry.name.trim() : 'Exercise',
+        name,
+        tracking,
+      };
+      if (tracking === 'cardio') {
+        return {
+          ...base,
+          targetSets: 0,
+          targetReps: '',
+          targetDistance: typeof entry.targetDistance === 'string' ? entry.targetDistance.trim().slice(0, 20) : '',
+          targetDuration: typeof entry.targetDuration === 'string' ? entry.targetDuration.trim().slice(0, 20) : '',
+          weight: null,
+          reps,
+          distance: typeof entry.distance === 'string' ? entry.distance.trim().slice(0, 30) : '',
+          duration: typeof entry.duration === 'string' ? entry.duration.trim().slice(0, 30) : '',
+          done: entry.done === true,
+        };
+      }
+      return {
+        ...base,
         targetSets: Number.isFinite(targetSets) && targetSets > 0 ? Math.round(targetSets) : 3,
         targetReps: typeof entry.targetReps === 'string' ? entry.targetReps : typeof entry.reps === 'string' && typeof entry.targetSets === 'string' ? entry.reps : '8-12',
+        targetDistance: '',
+        targetDuration: '',
         weight,
-        reps: typeof entry.reps === 'string' ? entry.reps : '',
+        reps,
+        distance: '',
+        duration: '',
         done: entry.done === true,
       };
     });
@@ -126,7 +210,7 @@ export function getWeeklyPlan(userId) {
     return {
       weekday,
       name: row?.split_name || '',
-      exercises: row ? parseExercises(row.exercises) : [],
+      exercises: row ? parsePlanExercises(row.exercises) : [],
       updatedAt: row?.updated_at || null,
     };
   });
@@ -223,7 +307,7 @@ export function buildDay(userId, date) {
     .prepare('SELECT split_name, exercises FROM workout_plans WHERE user_id = ? AND weekday = ?')
     .get(userId, weekday);
   const planName = planRow?.split_name || '';
-  const planExercises = planRow ? parseExercises(planRow.exercises) : [];
+  const planExercises = planRow ? parsePlanExercises(planRow.exercises) : [];
   const planRest = isRestSplitName(planName) && planExercises.length === 0;
 
   const sessionRow = db
@@ -244,16 +328,24 @@ export function buildDay(userId, date) {
   } else {
     const validIds = new Set(planExercises.map((exercise) => exercise.id));
     const checked = new Set(completedExerciseIds.filter((id) => validIds.has(id)));
-    sessionExercises = planExercises.map((exercise) => ({
-      id: exercise.id,
-      planId: exercise.id,
-      name: exercise.name,
-      targetSets: exercise.sets,
-      targetReps: exercise.reps,
-      weight: null,
-      reps: '',
-      done: checked.has(exercise.id),
-    }));
+    sessionExercises = planExercises.map((exercise) => {
+      const cardio = exercise.tracking === 'cardio';
+      return {
+        id: exercise.id,
+        planId: exercise.id,
+        name: exercise.name,
+        tracking: exercise.tracking,
+        targetSets: cardio ? 0 : exercise.sets,
+        targetReps: cardio ? '' : exercise.reps,
+        targetDistance: cardio ? exercise.distance : '',
+        targetDuration: cardio ? exercise.duration : '',
+        weight: null,
+        reps: '',
+        distance: '',
+        duration: '',
+        done: checked.has(exercise.id),
+      };
+    });
     sessionSplitName = planName;
     sessionCompleted = !planRest && sessionExercises.length > 0 && sessionExercises.every((entry) => entry.done);
     sessionSkipped = false;
@@ -269,8 +361,11 @@ export function buildDay(userId, date) {
     exercises: sessionExercises.map((entry) => ({
       id: entry.id,
       name: entry.name,
+      tracking: entry.tracking,
       sets: entry.targetSets,
       reps: entry.targetReps,
+      distance: entry.targetDistance || '',
+      duration: entry.targetDuration || '',
     })),
   };
 
@@ -448,7 +543,7 @@ function parseRepsTotal(raw) {
   return round1(total);
 }
 
-// Latest logged weight and reps for each exercise before a date (lower-case name key).
+// Latest logged values for each exercise before a date (lower-case name key).
 export function buildLastExerciseLogs(userId, beforeDate) {
   const rows = db
     .prepare('SELECT date, exercises FROM workout_sessions WHERE user_id = ? AND date < ? ORDER BY date DESC')
@@ -456,10 +551,21 @@ export function buildLastExerciseLogs(userId, beforeDate) {
   const found = new Map();
   for (const row of rows) {
     for (const entry of normalizeStoredSessionExercises(row.exercises)) {
-      if (entry.weight === null && entry.reps.trim() === '') continue;
+      const hasValue =
+        entry.weight !== null ||
+        entry.reps.trim() !== '' ||
+        entry.distance !== '' ||
+        entry.duration !== '';
+      if (!hasValue) continue;
       const key = entry.name.trim().toLowerCase();
       if (!key || found.has(key)) continue;
-      found.set(key, { date: row.date, weight: entry.weight, reps: entry.reps.trim() });
+      found.set(key, {
+        date: row.date,
+        weight: entry.weight,
+        reps: entry.reps.trim(),
+        distance: entry.distance,
+        duration: entry.duration,
+      });
     }
   }
   return Object.fromEntries(found);
@@ -472,6 +578,7 @@ export function listLoggedExercises(userId) {
   const names = new Map();
   for (const row of rows) {
     for (const entry of normalizeStoredSessionExercises(row.exercises)) {
+      if (entry.tracking === 'cardio') continue;
       if (entry.weight === null && entry.reps.trim() === '') continue;
       const key = entry.name.trim().toLowerCase();
       if (!key) continue;
@@ -491,6 +598,7 @@ export function buildExerciseProgression(userId, exerciseName) {
   for (const row of rows) {
     for (const entry of normalizeStoredSessionExercises(row.exercises)) {
       if (entry.name.trim().toLowerCase() !== target) continue;
+      if (entry.tracking === 'cardio') continue;
       if (entry.weight === null && entry.reps.trim() === '') continue;
       const existing = byDate.get(row.date);
       if (existing && existing.weight !== null && (entry.weight === null || entry.weight < existing.weight)) continue;

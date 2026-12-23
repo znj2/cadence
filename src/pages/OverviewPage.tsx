@@ -23,6 +23,7 @@ import { HabitTracker } from '../components/HabitTracker';
 import { TimeblockStrip } from '../components/TimeblockStrip';
 import { useToast } from '../components/Toast';
 import { formatLongDate, formatNum, greetingForHour, isToday, WEEKDAY_LONG } from '../lib/date';
+import { formatCardioTarget } from '../lib/exercise';
 import { QUOTES } from '../quotes';
 import type { ComponentKey, DayBundle, DayResponse, PageKey } from '../types';
 
@@ -397,7 +398,9 @@ export function OverviewPage({ day, username, selectedDate, onDayUpdate, onNavig
                       </span>
                       <span className="workout-ex-name">{exercise.name}</span>
                       <span className="workout-ex-meta">
-                        {exercise.sets} × {exercise.reps}
+                        {exercise.tracking === 'cardio'
+                          ? formatCardioTarget(exercise.distance, exercise.duration)
+                          : `${exercise.sets} × ${exercise.reps}`}
                       </span>
                     </li>
                   );

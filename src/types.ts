@@ -105,11 +105,16 @@ export interface PlanningBlock {
   notes: string;
 }
 
+export type ExerciseTracking = 'strength' | 'cardio';
+
 export interface Exercise {
   id: string;
   name: string;
+  tracking: ExerciseTracking;
   sets: number;
   reps: string;
+  distance: string;
+  duration: string;
 }
 
 export interface WorkoutPlan {
@@ -145,6 +150,8 @@ export interface LastExerciseLog {
   date: string;
   weight: number | null;
   reps: string;
+  distance: string;
+  duration: string;
 }
 
 export interface NutritionGoals {
@@ -158,10 +165,15 @@ export interface WorkoutSessionExercise {
   id: string;
   planId: string | null;
   name: string;
+  tracking: ExerciseTracking;
   targetSets: number;
   targetReps: string;
+  targetDistance: string;
+  targetDuration: string;
   weight: number | null;
   reps: string;
+  distance: string;
+  duration: string;
   done: boolean;
 }
 

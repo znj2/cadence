@@ -31,9 +31,11 @@ import {
   WEEKDAY_SHORT,
   weekdayOf,
 } from '../lib/date';
+import { formatCardioTarget, isCardioExerciseName, isCardioSplitName } from '../lib/exercise';
 import type {
   DayBundle,
   Exercise,
+  ExerciseTracking,
   FitnessResponse,
   FoodEntry,
   FoodEntryResponse,
@@ -52,7 +54,7 @@ interface FitnessPageProps {
   onDayUpdate: (day: DayBundle) => void;
 }
 
-const SPLIT_PRESETS = ['Upper', 'Lower', 'Push', 'Pull', 'Full Body', 'Rest Day'];
+const SPLIT_PRESETS = ['Upper', 'Lower', 'Push', 'Pull', 'Full Body', 'Cardio', 'Rest Day'];
 
 const EXERCISE_SUGGESTIONS = [
   'Bench Press',
@@ -73,8 +75,13 @@ const EXERCISE_SUGGESTIONS = [
   'Calf Raises',
   'Plank',
   'Running',
+  'Walking',
   'Cycling',
   'Rowing',
+  'Swimming',
+  'Jump Rope',
+  'Hiking',
+  'Elliptical',
 ];
 
 function makeId(): string {
@@ -92,7 +99,11 @@ function macroPercent(value: number, goal: number | null): number {
   return Math.min(100, Math.max(0, (value / goal) * 100));
 }
 
-function formatLastLog(log: LastExerciseLog): string {
+function formatLastLog(log: LastExerciseLog, tracking: ExerciseTracking): string {
+  if (tracking === 'cardio') {
+    const cardio = [log.distance?.trim(), log.duration?.trim()].filter(Boolean).join(' · ');
+    if (cardio) return cardio;
+  }
   const weight = log.weight !== null ? `${formatNum(log.weight, Number.isInteger(log.weight) ? 0 : 1)}kg` : '';
   const reps = log.reps.trim();
   if (weight && reps) return `${weight} × ${reps}`;
@@ -336,6 +347,9 @@ export function FitnessPage({ day, selectedDate, onDayUpdate }: FitnessPageProps
   const [exName, setExName] = useState('');
   const [exSets, setExSets] = useState('3');
   const [exReps, setExReps] = useState('8-12');
+  const [exMode, setExMode] = useState<ExerciseTracking>('strength');
+  const [exDistance, setExDistance] = useState('');
+  const [exDuration, setExDuration] = useState('');
   const [planBusy, setPlanBusy] = useState<string | null>(null);
 
   async function loadFitness() {
@@ -393,6 +407,14 @@ export function FitnessPage({ day, selectedDate, onDayUpdate }: FitnessPageProps
     setNameDraft(currentPlan.name);
     setSplitError(null);
   }, [currentPlan.name, editingWeekday]);
+
+  const splitIsCardio = isCardioSplitName(nameDraft.trim() || currentPlan.name);
+
+  // Cardio exercises and Cardio split days open in Cardio / Timed mode by default.
+  useEffect(() => {
+    setExMode(splitIsCardio || isCardioExerciseName(exName) ? 'cardio' : 'strength');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [exName, splitIsCardio]);
 
   const plannedDays = plan ? plan.filter((entry) => entry.name.trim() || entry.exercises.length > 0).length : 0;
   const exercises = currentPlan.exercises;
@@ -466,25 +488,52 @@ export function FitnessPage({ day, selectedDate, onDayUpdate }: FitnessPageProps
       setSplitError('Enter an exercise name.');
       return;
     }
-    const sets = Number(exSets);
-    if (!Number.isInteger(sets) || sets < 1 || sets > 20) {
-      setSplitError('Sets must be a whole number between 1 and 20.');
-      return;
+    let added: Exercise;
+    if (exMode === 'cardio') {
+      const distance = exDistance.trim();
+      const duration = exDuration.trim();
+      if (distance.length > 20 || duration.length > 20) {
+        setSplitError('Keep distance and time targets to 20 characters or fewer.');
+        return;
+      }
+      added = {
+        id: makeId(),
+        name: exerciseName.slice(0, 60),
+        tracking: 'cardio',
+        sets: 0,
+        reps: '',
+        distance,
+        duration,
+      };
+    } else {
+      const sets = Number(exSets);
+      if (!Number.isInteger(sets) || sets < 1 || sets > 20) {
+        setSplitError('Sets must be a whole number between 1 and 20.');
+        return;
+      }
+      const reps = exReps.trim();
+      if (!reps || reps.length > 20) {
+        setSplitError('Enter target reps (for example 8-12 or 10).');
+        return;
+      }
+      added = {
+        id: makeId(),
+        name: exerciseName.slice(0, 60),
+        tracking: 'strength',
+        sets,
+        reps,
+        distance: '',
+        duration: '',
+      };
     }
-    const reps = exReps.trim();
-    if (!reps || reps.length > 20) {
-      setSplitError('Enter target reps (for example 8-12 or 10).');
-      return;
-    }
-    const nextExercises: Exercise[] = [
-      ...currentPlan.exercises,
-      { id: makeId(), name: exerciseName.slice(0, 60), sets, reps },
-    ];
+    const nextExercises: Exercise[] = [...currentPlan.exercises, added];
     void savePlan(editingWeekday, name, nextExercises, 'add', 'Exercise added to your split.').then((saved) => {
       if (saved) {
         setExName('');
         setExSets('3');
         setExReps('8-12');
+        setExDistance('');
+        setExDuration('');
       }
     });
   }
@@ -524,11 +573,17 @@ export function FitnessPage({ day, selectedDate, onDayUpdate }: FitnessPageProps
   const [addName, setAddName] = useState('');
   const [addSets, setAddSets] = useState('3');
   const [addReps, setAddReps] = useState('8-12');
+  const [addDistance, setAddDistance] = useState('');
+  const [addDuration, setAddDuration] = useState('');
   const [addError, setAddError] = useState<string | null>(null);
   const [addBusy, setAddBusy] = useState(false);
+  const addTracking: ExerciseTracking = isCardioExerciseName(addName) ? 'cardio' : 'strength';
 
   const sessionKey = `${selectedDate}|${session.splitName}|${session.planRest ? 'rest' : 'work'}|${session.exercises
-    .map((entry) => `${entry.id}:${entry.name}:${entry.targetSets}:${entry.targetReps}`)
+    .map(
+      (entry) =>
+        `${entry.id}:${entry.name}:${entry.tracking}:${entry.targetSets}:${entry.targetReps}:${entry.targetDistance}:${entry.targetDuration}`
+    )
     .join('|')}`;
 
   useEffect(() => {
@@ -613,6 +668,41 @@ export function FitnessPage({ day, selectedDate, onDayUpdate }: FitnessPageProps
     void persistSession(next);
   }
 
+  function switchTracking(index: number, nextTracking: ExerciseTracking) {
+    const current = entriesRef.current[index];
+    if (!current || current.tracking === nextTracking) return;
+    const next = entriesRef.current.map((entry, entryIndex) => {
+      if (entryIndex !== index) return entry;
+      if (nextTracking === 'cardio') {
+        return {
+          ...entry,
+          tracking: 'cardio' as const,
+          targetSets: 0,
+          targetReps: '',
+          targetDistance: entry.targetDistance ?? '',
+          targetDuration: entry.targetDuration ?? '',
+          weight: null,
+          reps: '',
+          distance: entry.distance ?? '',
+          duration: entry.duration ?? '',
+        };
+      }
+      return {
+        ...entry,
+        tracking: 'strength' as const,
+        targetSets: entry.targetSets > 0 ? entry.targetSets : 3,
+        targetReps: entry.targetReps || '8-12',
+        targetDistance: '',
+        targetDuration: '',
+        distance: '',
+        duration: '',
+      };
+    });
+    void persistSession(next, {
+      message: `${current.name} now uses ${nextTracking === 'cardio' ? 'Distance & Time' : 'Sets & Reps'}.`,
+    });
+  }
+
   function markComplete() {
     const next = entriesRef.current.map((entry) => ({ ...entry, done: true }));
     void persistSession(next, { completed: true, message: 'Session marked complete.' });
@@ -666,7 +756,35 @@ export function FitnessPage({ day, selectedDate, onDayUpdate }: FitnessPageProps
       setSwapError('Exercise name must be 60 characters or fewer.');
       return;
     }
-    const next = entriesRef.current.map((entry, index) => (index === swapIndex ? { ...entry, name: clean } : entry));
+    const next = entriesRef.current.map((entry, index) => {
+      if (index !== swapIndex) return entry;
+      if (isCardioExerciseName(clean)) {
+        return {
+          ...entry,
+          name: clean,
+          tracking: 'cardio' as const,
+          targetSets: 0,
+          targetReps: '',
+          targetDistance: entry.targetDistance ?? '',
+          targetDuration: entry.targetDuration ?? '',
+          weight: null,
+          reps: '',
+          distance: entry.distance ?? '',
+          duration: entry.duration ?? '',
+        };
+      }
+      return {
+        ...entry,
+        name: clean,
+        tracking: 'strength' as const,
+        targetSets: entry.targetSets > 0 ? entry.targetSets : 3,
+        targetReps: entry.targetReps || '8-12',
+        targetDistance: '',
+        targetDuration: '',
+        distance: '',
+        duration: '',
+      };
+    });
     setSwapBusy(true);
     setSwapError(null);
     const ok = await persistSession(next, { message: `Swapped to ${clean}.` });
@@ -681,6 +799,8 @@ export function FitnessPage({ day, selectedDate, onDayUpdate }: FitnessPageProps
     setAddName('');
     setAddSets('3');
     setAddReps('8-12');
+    setAddDistance('');
+    setAddDuration('');
     setAddError(null);
     setAddOpen(true);
   }
@@ -697,26 +817,56 @@ export function FitnessPage({ day, selectedDate, onDayUpdate }: FitnessPageProps
       setAddError('Exercise name must be 60 characters or fewer.');
       return;
     }
-    const sets = Number(addSets);
-    if (!Number.isInteger(sets) || sets < 1 || sets > 20) {
-      setAddError('Sets must be a whole number between 1 and 20.');
-      return;
+    let extra: WorkoutSessionExercise;
+    if (addTracking === 'cardio') {
+      const distance = addDistance.trim();
+      const duration = addDuration.trim();
+      if (distance.length > 20 || duration.length > 20) {
+        setAddError('Keep distance and time targets to 20 characters or fewer.');
+        return;
+      }
+      extra = {
+        id: makeId(),
+        planId: null,
+        name: clean,
+        tracking: 'cardio',
+        targetSets: 0,
+        targetReps: '',
+        targetDistance: distance,
+        targetDuration: duration,
+        weight: null,
+        reps: '',
+        distance: '',
+        duration: '',
+        done: false,
+      };
+    } else {
+      const sets = Number(addSets);
+      if (!Number.isInteger(sets) || sets < 1 || sets > 20) {
+        setAddError('Sets must be a whole number between 1 and 20.');
+        return;
+      }
+      const reps = addReps.trim();
+      if (!reps || reps.length > 20) {
+        setAddError('Enter target reps (for example 8-12).');
+        return;
+      }
+      extra = {
+        id: makeId(),
+        planId: null,
+        name: clean,
+        tracking: 'strength',
+        targetSets: sets,
+        targetReps: reps,
+        targetDistance: '',
+        targetDuration: '',
+        weight: null,
+        reps: '',
+        distance: '',
+        duration: '',
+        done: false,
+      };
     }
-    const reps = addReps.trim();
-    if (!reps || reps.length > 20) {
-      setAddError('Enter target reps (for example 8-12).');
-      return;
-    }
-    const extra: WorkoutSessionExercise = {
-      id: makeId(),
-      planId: null,
-      name: clean,
-      targetSets: sets,
-      targetReps: reps,
-      weight: null,
-      reps: '',
-      done: false,
-    };
     setAddBusy(true);
     setAddError(null);
     const ok = await persistSession([...entriesRef.current, extra], { message: `${clean} added to this session.` });
@@ -736,6 +886,9 @@ export function FitnessPage({ day, selectedDate, onDayUpdate }: FitnessPageProps
   const skipped = session.skipped && !allDone;
   const liveDone = entries.filter((entry) => entry.done).length;
   const sessionTitle = session.splitName.trim() || 'Workout';
+  const cardioCount = entries.filter((entry) => entry.tracking === 'cardio').length;
+  const allCardio = entries.length > 0 && cardioCount === entries.length;
+  const mixedModes = cardioCount > 0 && !allCardio;
 
   /* -------------------------------- Nutrition ------------------------------ */
   const nutrition = day.nutrition;
@@ -1019,9 +1172,17 @@ export function FitnessPage({ day, selectedDate, onDayUpdate }: FitnessPageProps
                   <th scope="col">Exercise</th>
                   <th scope="col">Target</th>
                   <th scope="col">
-                    Weight <span className="fit-th-unit">kg</span>
+                    {allCardio ? (
+                      'Distance'
+                    ) : mixedModes ? (
+                      'Weight / Dist'
+                    ) : (
+                      <>
+                        Weight <span className="fit-th-unit">kg</span>
+                      </>
+                    )}
                   </th>
-                  <th scope="col">Reps per set</th>
+                  <th scope="col">{allCardio ? 'Time / Duration' : mixedModes ? 'Reps / Time' : 'Reps per set'}</th>
                   <th scope="col" className="fit-th-done">
                     Done
                   </th>
@@ -1029,6 +1190,8 @@ export function FitnessPage({ day, selectedDate, onDayUpdate }: FitnessPageProps
               </thead>
               <tbody>
                 {entries.map((entry, index) => {
+                  const tracking: ExerciseTracking = entry.tracking ?? 'strength';
+                  const isCardioRow = tracking === 'cardio';
                   const lastLog = lastLogs[entry.name.trim().toLowerCase()];
                   return (
                   <tr key={entry.id} className={entry.done ? 'is-done' : ''}>
@@ -1039,7 +1202,7 @@ export function FitnessPage({ day, selectedDate, onDayUpdate }: FitnessPageProps
                       </div>
                       {lastLog && (
                         <div className="fit-ex-last" title={`Last logged on ${formatMediumDate(lastLog.date)}`}>
-                          Last: {formatLastLog(lastLog)}
+                          Last: {formatLastLog(lastLog, tracking)}
                         </div>
                       )}
                       <div className="fit-ex-actions">
@@ -1053,47 +1216,104 @@ export function FitnessPage({ day, selectedDate, onDayUpdate }: FitnessPageProps
                             Remove
                           </button>
                         )}
+                        <span
+                          className="fit-mode-toggle is-compact"
+                          role="group"
+                          aria-label={`Mode for ${entry.name}`}
+                        >
+                          <button
+                            type="button"
+                            className={!isCardioRow ? 'is-active' : ''}
+                            aria-pressed={!isCardioRow}
+                            onClick={() => switchTracking(index, 'strength')}
+                            title="Strength (Sets/Reps)"
+                          >
+                            Strength
+                          </button>
+                          <button
+                            type="button"
+                            className={isCardioRow ? 'is-active' : ''}
+                            aria-pressed={isCardioRow}
+                            onClick={() => switchTracking(index, 'cardio')}
+                            title="Cardio / Timed (Distance & Time)"
+                          >
+                            Cardio
+                          </button>
+                        </span>
                       </div>
                     </td>
                     <td>
                       <span className="fit-target">
-                        {entry.targetSets} × {entry.targetReps}
+                        {isCardioRow
+                          ? formatCardioTarget(entry.targetDistance, entry.targetDuration)
+                          : `${entry.targetSets} × ${entry.targetReps}`}
                       </span>
                     </td>
-                    <td>
-                      <input
-                        className="fit-cell-input"
-                        type="number"
-                        inputMode="decimal"
-                        min={0}
-                        max={1000}
-                        step={0.5}
-                        placeholder="0"
-                        aria-label={`Weight in kilograms for ${entry.name}`}
-                        value={entry.weight ?? ''}
-                        onChange={(event) => {
-                          const raw = event.target.value;
-                          const parsed = raw === '' ? null : Number(raw);
-                          updateEntry(index, {
-                            weight: parsed === null || !Number.isFinite(parsed) ? null : Math.max(0, parsed),
-                          });
-                        }}
-                        onBlur={persistIfChanged}
-                      />
-                    </td>
-                    <td>
-                      <input
-                        className="fit-cell-input fit-cell-reps"
-                        type="text"
-                        inputMode="numeric"
-                        maxLength={30}
-                        placeholder="12, 12, 9"
-                        aria-label={`Reps per set for ${entry.name}`}
-                        value={entry.reps}
-                        onChange={(event) => updateEntry(index, { reps: event.target.value })}
-                        onBlur={persistIfChanged}
-                      />
-                    </td>
+                    {isCardioRow ? (
+                      <>
+                        <td>
+                          <input
+                            className="fit-cell-input"
+                            type="text"
+                            maxLength={30}
+                            placeholder="5km / 500m"
+                            aria-label={`Distance for ${entry.name}`}
+                            value={entry.distance}
+                            onChange={(event) => updateEntry(index, { distance: event.target.value })}
+                            onBlur={persistIfChanged}
+                          />
+                        </td>
+                        <td>
+                          <input
+                            className="fit-cell-input fit-cell-reps"
+                            type="text"
+                            maxLength={30}
+                            placeholder="24:30 or 90s"
+                            aria-label={`Time for ${entry.name}`}
+                            value={entry.duration}
+                            onChange={(event) => updateEntry(index, { duration: event.target.value })}
+                            onBlur={persistIfChanged}
+                          />
+                        </td>
+                      </>
+                    ) : (
+                      <>
+                        <td>
+                          <input
+                            className="fit-cell-input"
+                            type="number"
+                            inputMode="decimal"
+                            min={0}
+                            max={1000}
+                            step={0.5}
+                            placeholder="0"
+                            aria-label={`Weight in kilograms for ${entry.name}`}
+                            value={entry.weight ?? ''}
+                            onChange={(event) => {
+                              const raw = event.target.value;
+                              const parsed = raw === '' ? null : Number(raw);
+                              updateEntry(index, {
+                                weight: parsed === null || !Number.isFinite(parsed) ? null : Math.max(0, parsed),
+                              });
+                            }}
+                            onBlur={persistIfChanged}
+                          />
+                        </td>
+                        <td>
+                          <input
+                            className="fit-cell-input fit-cell-reps"
+                            type="text"
+                            inputMode="numeric"
+                            maxLength={30}
+                            placeholder="12, 12, 9"
+                            aria-label={`Reps per set for ${entry.name}`}
+                            value={entry.reps}
+                            onChange={(event) => updateEntry(index, { reps: event.target.value })}
+                            onBlur={persistIfChanged}
+                          />
+                        </td>
+                      </>
+                    )}
                     <td className="fit-td-done">
                       <button
                         type="button"
@@ -1337,7 +1557,9 @@ export function FitnessPage({ day, selectedDate, onDayUpdate }: FitnessPageProps
                       </span>
                       <span className="fit-plan-name">{exercise.name}</span>
                       <span className="fit-plan-target">
-                        {exercise.sets} × {exercise.reps}
+                        {exercise.tracking === 'cardio'
+                          ? formatCardioTarget(exercise.distance, exercise.duration)
+                          : `${exercise.sets} × ${exercise.reps}`}
                       </span>
                       <button
                         type="button"
@@ -1371,38 +1593,100 @@ export function FitnessPage({ day, selectedDate, onDayUpdate }: FitnessPageProps
                     />
                   </span>
                 </label>
-                <label className="field fit-field-sets">
-                  <span className="field-label">Sets</span>
-                  <span className="input-wrap">
-                    <input
-                      type="number"
-                      inputMode="numeric"
-                      min={1}
-                      max={20}
-                      step={1}
-                      value={exSets}
-                      onChange={(event) => {
-                        setExSets(event.target.value);
-                        if (splitError) setSplitError(null);
-                      }}
-                    />
-                  </span>
-                </label>
-                <label className="field fit-field-reps">
-                  <span className="field-label">Reps</span>
-                  <span className="input-wrap">
-                    <input
-                      type="text"
-                      value={exReps}
-                      maxLength={20}
-                      placeholder="8-12"
-                      onChange={(event) => {
-                        setExReps(event.target.value);
-                        if (splitError) setSplitError(null);
-                      }}
-                    />
-                  </span>
-                </label>
+                <div className="field fit-field-mode">
+                  <span className="field-label">Mode</span>
+                  <div className="fit-mode-toggle" role="group" aria-label="Exercise mode">
+                    <button
+                      type="button"
+                      className={exMode === 'strength' ? 'is-active' : ''}
+                      aria-pressed={exMode === 'strength'}
+                      onClick={() => setExMode('strength')}
+                      disabled={planBusy !== null}
+                      title="Strength (Sets/Reps)"
+                    >
+                      Strength
+                    </button>
+                    <button
+                      type="button"
+                      className={exMode === 'cardio' ? 'is-active' : ''}
+                      aria-pressed={exMode === 'cardio'}
+                      onClick={() => setExMode('cardio')}
+                      disabled={planBusy !== null}
+                      title="Cardio / Timed (Distance & Time)"
+                    >
+                      Cardio
+                    </button>
+                  </div>
+                </div>
+                {exMode === 'cardio' ? (
+                  <>
+                    <label className="field fit-field-distance">
+                      <span className="field-label">Distance</span>
+                      <span className="input-wrap">
+                        <input
+                          type="text"
+                          value={exDistance}
+                          maxLength={20}
+                          placeholder="5km / 500m"
+                          onChange={(event) => {
+                            setExDistance(event.target.value);
+                            if (splitError) setSplitError(null);
+                          }}
+                        />
+                      </span>
+                    </label>
+                    <label className="field fit-field-duration">
+                      <span className="field-label">Time</span>
+                      <span className="input-wrap">
+                        <input
+                          type="text"
+                          value={exDuration}
+                          maxLength={20}
+                          placeholder="24:30 or 90s"
+                          onChange={(event) => {
+                            setExDuration(event.target.value);
+                            if (splitError) setSplitError(null);
+                          }}
+                        />
+                      </span>
+                    </label>
+                  </>
+                ) : (
+                  <>
+                    <label className="field fit-field-sets">
+                      <span className="field-label">Sets</span>
+                      <span className="input-wrap">
+                        <input
+                          type="number"
+                          inputMode="numeric"
+                          min={1}
+                          max={20}
+                          step={1}
+                          value={exSets}
+                          onChange={(event) => {
+                            setExSets(event.target.value);
+                            if (splitError) setSplitError(null);
+                          }}
+                        />
+                      </span>
+                    </label>
+                    <label className="field fit-field-reps">
+                      <span className="field-label">Reps</span>
+                      <span className="input-wrap">
+                        <input
+                          type="text"
+                          value={exReps}
+                          maxLength={20}
+                          placeholder="8-12"
+                          onChange={(event) => {
+                            setExReps(event.target.value);
+                            if (splitError) setSplitError(null);
+                          }}
+                        />
+                      </span>
+                    </label>
+                  </>
+                )}
                 <button type="submit" className="btn btn-secondary btn-sm fit-add-btn" disabled={planBusy !== null}>
                   {planBusy === 'add' ? (
                     <Loader2 size={14} className="spin" aria-hidden="true" />
@@ -1904,41 +2188,80 @@ export function FitnessPage({ day, selectedDate, onDayUpdate }: FitnessPageProps
                 />
               </span>
             </label>
-            <div className="field-row">
-              <label className="field">
-                <span className="field-label">Target sets</span>
-                <span className="input-wrap">
-                  <input
-                    type="number"
-                    inputMode="numeric"
-                    min={1}
-                    max={20}
-                    step={1}
-                    value={addSets}
-                    onChange={(event) => {
-                      setAddSets(event.target.value);
-                      if (addError) setAddError(null);
-                    }}
-                  />
-                  <span className="input-suffix">sets</span>
-                </span>
-              </label>
-              <label className="field">
-                <span className="field-label">Target reps</span>
-                <span className="input-wrap">
-                  <input
-                    type="text"
-                    value={addReps}
-                    maxLength={20}
-                    placeholder="8-12"
-                    onChange={(event) => {
-                      setAddReps(event.target.value);
-                      if (addError) setAddError(null);
-                    }}
-                  />
-                </span>
-              </label>
-            </div>
+            {addTracking === 'cardio' ? (
+              <div className="field-row">
+                <label className="field">
+                  <span className="field-label">
+                    Distance <span className="field-optional">optional</span>
+                  </span>
+                  <span className="input-wrap">
+                    <input
+                      type="text"
+                      value={addDistance}
+                      maxLength={20}
+                      placeholder="5km / 500m"
+                      onChange={(event) => {
+                        setAddDistance(event.target.value);
+                        if (addError) setAddError(null);
+                      }}
+                    />
+                  </span>
+                </label>
+                <label className="field">
+                  <span className="field-label">
+                    Time <span className="field-optional">optional</span>
+                  </span>
+                  <span className="input-wrap">
+                    <input
+                      type="text"
+                      value={addDuration}
+                      maxLength={20}
+                      placeholder="24:30 or 90s"
+                      onChange={(event) => {
+                        setAddDuration(event.target.value);
+                        if (addError) setAddError(null);
+                      }}
+                    />
+                  </span>
+                </label>
+              </div>
+            ) : (
+              <div className="field-row">
+                <label className="field">
+                  <span className="field-label">Target sets</span>
+                  <span className="input-wrap">
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      min={1}
+                      max={20}
+                      step={1}
+                      value={addSets}
+                      onChange={(event) => {
+                        setAddSets(event.target.value);
+                        if (addError) setAddError(null);
+                      }}
+                    />
+                    <span className="input-suffix">sets</span>
+                  </span>
+                </label>
+                <label className="field">
+                  <span className="field-label">Target reps</span>
+                  <span className="input-wrap">
+                    <input
+                      type="text"
+                      value={addReps}
+                      maxLength={20}
+                      placeholder="8-12"
+                      onChange={(event) => {
+                        setAddReps(event.target.value);
+                        if (addError) setAddError(null);
+                      }}
+                    />
+                  </span>
+                </label>
+              </div>
+            )}
             {addError && (
               <div className="form-error" role="alert">
                 {addError}

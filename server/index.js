@@ -21,6 +21,7 @@ import {
   isDateKey,
   isRestSplitName,
   listLoggedExercises,
+  normalizeExerciseTracking,
   todayKey,
   weekdayForDate,
 } from './day.js';
@@ -974,6 +975,16 @@ app.put('/api/fitness/plan/:weekday', (req, res) => {
   const exercises = body.exercises.map((raw, index) => {
     if (!raw || typeof raw !== 'object') throw new HttpError(400, `Exercise ${index + 1} is invalid.`);
     const exName = requireString(raw.name, `Exercise ${index + 1} name`, { max: 60 });
+    const tracking = normalizeExerciseTracking(raw.tracking, exName);
+    let id = typeof raw.id === 'string' && /^[A-Za-z0-9_-]{6,64}$/.test(raw.id) ? raw.id : randomUUID();
+    if (seen.has(id)) id = randomUUID();
+    seen.add(id);
+    if (tracking === 'cardio') {
+      // Cardio and timed work uses distance and time targets, so sets and reps are not required.
+      const distance = optionalExerciseText(raw.distance, `Distance target for "${exName}"`, 20);
+      const duration = optionalExerciseText(raw.duration, `Time target for "${exName}"`, 20);
+      return { id, name: exName, tracking, sets: 0, reps: '', distance, duration };
+    }
     const sets = requireNumber(raw.sets, `Sets for "${exName}"`, { min: 1, max: 20, integer: true });
     let reps = raw.reps;
     if (typeof reps === 'number') reps = String(reps);
@@ -982,10 +993,7 @@ app.put('/api/fitness/plan/:weekday', (req, res) => {
     }
     reps = reps.trim();
     if (reps.length > 20) throw new HttpError(400, `Reps for "${exName}" must be 20 characters or fewer.`);
-    let id = typeof raw.id === 'string' && /^[A-Za-z0-9_-]{6,64}$/.test(raw.id) ? raw.id : randomUUID();
-    if (seen.has(id)) id = randomUUID();
-    seen.add(id);
-    return { id, name: exName, sets, reps };
+    return { id, name: exName, tracking: 'strength', sets, reps, distance: '', duration: '' };
   });
 
   if (exercises.length > 0 && !name) throw new HttpError(400, 'Give this workout split a name first.');
@@ -1022,9 +1030,42 @@ app.put('/api/fitness/plan/:weekday', (req, res) => {
 
 const ENTRY_ID_PATTERN = /^[A-Za-z0-9_-]{6,64}$/;
 
+function optionalExerciseText(value, label, max) {
+  if (value === undefined || value === null || value === '') return '';
+  const text = typeof value === 'number' ? String(value) : typeof value === 'string' ? value.trim() : null;
+  if (text === null) throw new HttpError(400, `${label} must be text.`);
+  if (text.length > max) throw new HttpError(400, `${label} must be ${max} characters or fewer.`);
+  return text;
+}
+
 function normalizeSessionExercise(raw, index) {
   if (!raw || typeof raw !== 'object') throw new HttpError(400, `Exercise ${index + 1} is invalid.`);
   const name = requireString(raw.name, `Exercise ${index + 1} name`, { max: 60 });
+  const tracking = normalizeExerciseTracking(raw.tracking, name);
+  const id = typeof raw.id === 'string' && ENTRY_ID_PATTERN.test(raw.id) ? raw.id : randomUUID();
+  const planId = typeof raw.planId === 'string' && ENTRY_ID_PATTERN.test(raw.planId) ? raw.planId : null;
+  const done = raw.done === true;
+  if (tracking === 'cardio') {
+    let reps = raw.reps ?? '';
+    if (typeof reps === 'number') reps = String(reps);
+    if (typeof reps !== 'string') reps = '';
+    reps = reps.trim().slice(0, 30);
+    return {
+      id,
+      planId,
+      name,
+      tracking: 'cardio',
+      targetSets: 0,
+      targetReps: '',
+      targetDistance: optionalExerciseText(raw.targetDistance ?? raw.distanceTarget, `Distance target for "${name}"`, 20),
+      targetDuration: optionalExerciseText(raw.targetDuration ?? raw.timeTarget, `Time target for "${name}"`, 20),
+      weight: null,
+      reps,
+      distance: optionalExerciseText(raw.distance, `Distance for "${name}"`, 30),
+      duration: optionalExerciseText(raw.duration, `Time for "${name}"`, 30),
+      done,
+    };
+  }
   const targetSets = requireNumber(raw.targetSets ?? raw.sets ?? 3, `Target sets for "${name}"`, {
     min: 1,
     max: 20,
@@ -1045,9 +1086,21 @@ function normalizeSessionExercise(raw, index) {
   if (typeof reps !== 'string') reps = '';
   reps = reps.trim();
   if (reps.length > 30) throw new HttpError(400, `Reps for "${name}" must be 30 characters or fewer.`);
-  const id = typeof raw.id === 'string' && ENTRY_ID_PATTERN.test(raw.id) ? raw.id : randomUUID();
-  const planId = typeof raw.planId === 'string' && ENTRY_ID_PATTERN.test(raw.planId) ? raw.planId : null;
-  return { id, planId, name, targetSets, targetReps, weight, reps, done: raw.done === true };
+  return {
+    id,
+    planId,
+    name,
+    tracking: 'strength',
+    targetSets,
+    targetReps,
+    targetDistance: '',
+    targetDuration: '',
+    weight,
+    reps,
+    distance: '',
+    duration: '',
+    done,
+  };
 }
 
 app.put('/api/fitness/session/:date', (req, res) => {
