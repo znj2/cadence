@@ -342,17 +342,67 @@
   color: var(--ink);
   text-align: left;
   box-shadow: var(--shadow-xs);
-  cursor: pointer;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  cursor: grab;
+  touch-action: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, opacity 0.15s ease;
 }
 .wk-block:hover {
   z-index: 3;
   border-color: var(--cat, var(--accent));
   box-shadow: var(--shadow-sm);
 }
+.wk-block:active {
+  cursor: grabbing;
+}
+.wk-block.is-selected {
+  z-index: 4;
+  border-color: var(--cat, var(--accent));
+  box-shadow: 0 0 0 2px var(--ink), var(--shadow-sm);
+}
+.wk-block.is-dragging-source {
+  opacity: 0.35;
+}
 .wk-block:focus-visible {
   z-index: 4;
   outline-offset: 1px;
+}
+.wk-resize {
+  position: absolute;
+  right: 0;
+  left: 0;
+  z-index: 1;
+  height: 7px;
+  cursor: ns-resize;
+  touch-action: none;
+}
+.wk-resize-top {
+  top: 0;
+}
+.wk-resize-bottom {
+  bottom: 0;
+}
+.wk-resize::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  width: 22px;
+  height: 2px;
+  margin-left: -11px;
+  border-radius: 999px;
+  background: var(--cat, var(--accent));
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+.wk-resize-top::after {
+  top: 2px;
+}
+.wk-resize-bottom::after {
+  bottom: 2px;
+}
+.wk-block:hover .wk-resize::after,
+.wk-block.is-selected .wk-resize::after,
+.wk-resize:hover::after {
+  opacity: 0.75;
 }
 .wk-block-title {
   max-width: 100%;
@@ -393,6 +443,42 @@
   line-height: 1.35;
   white-space: nowrap;
   opacity: 0.92;
+}
+.wk-block-preview {
+  position: absolute;
+  right: 4px;
+  left: 4px;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  overflow: hidden;
+  padding: 4px 6px 3px 8px;
+  border: 1.5px solid var(--cat, var(--accent));
+  border-left-width: 3px;
+  border-radius: 8px;
+  background: var(--cat-bg, var(--accent-soft));
+  box-shadow: var(--shadow-sm);
+  pointer-events: none;
+}
+.wk-now {
+  position: absolute;
+  right: 0;
+  left: 0;
+  z-index: 5;
+  height: 0;
+  border-top: 2px solid var(--accent);
+  pointer-events: none;
+}
+.wk-now-dot {
+  position: absolute;
+  top: -3px;
+  left: 0;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--surface);
 }
 .wk-drag-ghost {
   position: absolute;

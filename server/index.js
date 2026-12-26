@@ -686,17 +686,17 @@ app.put('/api/planning/:id', (req, res) => {
   const existing = db.prepare('SELECT id, date FROM planning_blocks WHERE id = ? AND user_id = ?').get(id, userId);
   if (!existing) throw new HttpError(404, 'Time block not found.');
   const block = validateBlockBody(req.body || {});
+  const dayDate = isDateKey(req.body?.date) ? req.body.date : existing.date;
   const overlap = db
     .prepare(
       'SELECT id FROM planning_blocks WHERE user_id = ? AND date = ? AND id != ? AND start_time < ? AND end_time > ?'
     )
-    .get(userId, existing.date, id, block.endTime, block.startTime);
+    .get(userId, dayDate, id, block.endTime, block.startTime);
   if (overlap) throw new HttpError(409, 'That time overlaps with another block.');
   db.prepare(
-    `UPDATE planning_blocks SET title = ?, start_time = ?, end_time = ?, category = ?, notes = ?, updated_at = ?
+    `UPDATE planning_blocks SET date = ?, title = ?, start_time = ?, end_time = ?, category = ?, notes = ?, updated_at = ?
      WHERE id = ? AND user_id = ?`
-  ).run(block.title, block.startTime, block.endTime, block.category, block.notes, nowIso(), id, userId);
-  const dayDate = isDateKey(req.body?.date) ? req.body.date : existing.date;
+  ).run(dayDate, block.title, block.startTime, block.endTime, block.category, block.notes, nowIso(), id, userId);
   res.json({ day: buildDay(userId, dayDate) });
 });
 

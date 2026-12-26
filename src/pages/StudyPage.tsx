@@ -17,6 +17,7 @@ import {
   Watch,
 } from 'lucide-react';
 import { api, errorMessage } from '../api';
+import { playCompletionChime, primeCompletionChime } from '../lib/chime';
 import { Modal } from '../components/Modal';
 import { StudySounds } from '../components/StudySounds';
 import { SubjectsModal } from '../components/SubjectsModal';
@@ -161,6 +162,7 @@ export function StudyPage({ day, selectedDate, onDayUpdate, userId }: StudyPageP
   const endAtRef = useRef(0);
   const stopStartRef = useRef(0);
   const finishGuard = useRef(false);
+  const baseTitleRef = useRef(typeof document !== 'undefined' ? document.title : 'Cadence — Personal OS');
 
   const [background, setBackground] = useState<StudyBackground>(() => {
     try {
@@ -282,6 +284,19 @@ export function StudyPage({ day, selectedDate, onDayUpdate, userId }: StudyPageP
     return () => window.clearInterval(timer);
   }, [running, kind]);
 
+  // Show the live timer in the browser tab while it runs. Restore the app title when it stops.
+  useEffect(() => {
+    const baseTitle = baseTitleRef.current;
+    if (running && selectedSubject) {
+      document.title = `${timeText} • ${selectedSubject.name} — Study`;
+    } else {
+      document.title = baseTitle;
+    }
+    return () => {
+      document.title = baseTitle;
+    };
+  }, [running, timeText, selectedSubject]);
+
   async function persistSession({
     minutes,
     mode,
@@ -325,6 +340,7 @@ export function StudyPage({ day, selectedDate, onDayUpdate, userId }: StudyPageP
       notify('Choose a subject first.', 'error');
       return;
     }
+    playCompletionChime();
     void persistSession({
       minutes,
       mode: 'countdown',
@@ -390,6 +406,7 @@ export function StudyPage({ day, selectedDate, onDayUpdate, userId }: StudyPageP
 
   function handleStart() {
     if (completing || !selectedSubject || finishGuard.current) return;
+    primeCompletionChime();
     if (kind === 'countdown') {
       if (durationError || durationMin < 1) return;
       const seconds = remaining > 0 ? remaining : totalSeconds;

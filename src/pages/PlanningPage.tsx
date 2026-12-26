@@ -116,6 +116,39 @@ interface DragRefState {
   pointerType: string;
 }
 
+interface BlockPreviewState {
+  block: PlanningBlock;
+  date: string;
+  startMin: number;
+  endMin: number;
+}
+
+interface BlockDragRefState {
+  block: PlanningBlock;
+  pointerId: number;
+  mode: 'move' | 'resize-top' | 'resize-bottom';
+  grabOffset: number;
+  startX: number;
+  startY: number;
+  origStart: number;
+  origEnd: number;
+  origDate: string;
+  moved: boolean;
+}
+
+function clampMinutes(value: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, value));
+}
+
+function snapMinutes(value: number): number {
+  return Math.round(value / SNAP_MIN) * SNAP_MIN;
+}
+
+function currentMinuteOfDay(): number {
+  const now = new Date();
+  return now.getHours() * 60 + now.getMinutes() + now.getSeconds() / 60;
+}
+
 function compareTasks(a: PlanningTask, b: PlanningTask): number {
   if (a.date !== b.date) return a.date.localeCompare(b.date);
   return a.position - b.position || a.id - b.id;
@@ -142,22 +175,39 @@ function WeekTimetable({
   days,
   blocksByDate,
   selectedDate,
+  selectedBlockId,
   today,
+  onSelectBlock,
   onOpenBlock,
   onCreateBlock,
+  onChangeBlock,
   onSelectDate,
 }: {
   days: string[];
   blocksByDate: Map<string, PlanningBlock[]>;
   selectedDate: string;
+  selectedBlockId: number | null;
   today: string;
+  onSelectBlock: (id: number | null) => void;
   onOpenBlock: (block: PlanningBlock) => void;
   onCreateBlock: (date: string, startTime: string, endTime: string) => void;
+  onChangeBlock: (block: PlanningBlock, date: string, startMin: number, endMin: number) => void;
   onSelectDate: (date: string) => void;
 }) {
+  const bodyRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<DragRefState | null>(null);
+  const blockDragRef = useRef<BlockDragRefState | null>(null);
+  const blockPreviewRef = useRef<BlockPreviewState | null>(null);
+  const suppressClickRef = useRef(false);
   const [drag, setDrag] = useState<DragState | null>(null);
+  const [blockPreview, setBlockPreview] = useState<BlockPreviewState | null>(null);
+  const [nowMin, setNowMin] = useState(() => currentMinuteOfDay());
   const hourLabels = Array.from({ length: 18 }, (_, index) => index + 6);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNowMin(currentMinuteOfDay()), 15000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   function minuteAt(event: ReactPointerEvent<HTMLDivElement>): number {
     const rect = event.currentTarget.getBoundingClientRect();
@@ -165,9 +215,118 @@ function WeekTimetable({
     return Math.max(WEEK_START_MIN, Math.min(WEEK_END_MIN, raw));
   }
 
+  function minuteAtClientY(clientY: number): number {
+    const rect = bodyRef.current?.getBoundingClientRect();
+    if (!rect) return WEEK_START_MIN;
+    const raw = WEEK_START_MIN + ((clientY - rect.top) / WK_HOUR_PX) * 60;
+    return clampMinutes(raw, WEEK_START_MIN, WEEK_END_MIN);
+  }
+
+  function dateAtClientX(clientX: number): string | null {
+    const body = bodyRef.current;
+    if (!body) return null;
+    const columns = body.querySelectorAll<HTMLElement>('.wk-col');
+    for (const column of columns) {
+      const rect = column.getBoundingClientRect();
+      if (clientX >= rect.left && clientX <= rect.right) return column.dataset.date ?? null;
+    }
+    return null;
+  }
+
+  function setPreview(next: BlockPreviewState | null) {
+    blockPreviewRef.current = next;
+    setBlockPreview(next);
+  }
+
+  function blockDragMode(event: ReactPointerEvent<HTMLButtonElement>): BlockDragRefState['mode'] {
+    const handle = (event.target as HTMLElement).closest<HTMLElement>('[data-handle]');
+    if (handle?.dataset.handle === 'top') return 'resize-top';
+    if (handle?.dataset.handle === 'bottom') return 'resize-bottom';
+    return 'move';
+  }
+
+  function handleBlockPointerDown(event: ReactPointerEvent<HTMLButtonElement>, block: PlanningBlock) {
+    if (event.button !== 0) return;
+    event.stopPropagation();
+    onSelectBlock(block.id);
+    const mode = blockDragMode(event);
+    const origStart = timeToMinutes(block.startTime);
+    const origEnd = timeToMinutes(block.endTime);
+    const raw = minuteAtClientY(event.clientY);
+    blockDragRef.current = {
+      block,
+      pointerId: event.pointerId,
+      mode,
+      grabOffset: mode === 'move' ? raw - origStart : 0,
+      startX: event.clientX,
+      startY: event.clientY,
+      origStart,
+      origEnd,
+      origDate: block.date,
+      moved: false,
+    };
+    suppressClickRef.current = false;
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // Pointer capture is not available in every browser.
+    }
+    if (event.pointerType === 'mouse') event.preventDefault();
+  }
+
+  function handleBlockPointerMove(event: ReactPointerEvent<HTMLButtonElement>) {
+    const current = blockDragRef.current;
+    if (!current || current.pointerId !== event.pointerId) return;
+    if (
+      !current.moved &&
+      Math.abs(event.clientX - current.startX) < 4 &&
+      Math.abs(event.clientY - current.startY) < 4
+    ) {
+      return;
+    }
+    current.moved = true;
+    const raw = minuteAtClientY(event.clientY);
+    const duration = current.origEnd - current.origStart;
+    let date = current.origDate;
+    let start = current.origStart;
+    let end = current.origEnd;
+    if (current.mode === 'move') {
+      start = clampMinutes(snapMinutes(raw - current.grabOffset), WEEK_START_MIN, WEEK_END_MIN - duration);
+      end = start + duration;
+      const nextDate = dateAtClientX(event.clientX);
+      if (nextDate && days.includes(nextDate)) date = nextDate;
+    } else if (current.mode === 'resize-top') {
+      start = clampMinutes(snapMinutes(raw), WEEK_START_MIN, current.origEnd - SNAP_MIN);
+    } else {
+      end = clampMinutes(snapMinutes(raw), current.origStart + SNAP_MIN, WEEK_END_MIN);
+    }
+    if (date === current.origDate && start === current.origStart && end === current.origEnd) {
+      setPreview(null);
+      return;
+    }
+    setPreview({ block: current.block, date, startMin: start, endMin: end });
+  }
+
+  function finishBlockDrag(event: ReactPointerEvent<HTMLButtonElement>, cancelled: boolean) {
+    const current = blockDragRef.current;
+    if (!current || current.pointerId !== event.pointerId) return;
+    blockDragRef.current = null;
+    try {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    } catch {
+      // Capture may already be released.
+    }
+    const preview = blockPreviewRef.current;
+    setPreview(null);
+    if (cancelled || !current.moved || !preview) return;
+    suppressClickRef.current = true;
+    onChangeBlock(current.block, preview.date, preview.startMin, preview.endMin);
+  }
+
   function handlePointerDown(event: ReactPointerEvent<HTMLDivElement>, date: string) {
     if (event.button !== 0) return;
     if ((event.target as HTMLElement).closest('.wk-block')) return;
+    onSelectBlock(null);
     const raw = minuteAt(event);
     const anchor = Math.max(WEEK_START_MIN, Math.min(WEEK_END_MIN - SNAP_MIN, Math.floor(raw / SNAP_MIN) * SNAP_MIN));
     dragRef.current = {
@@ -246,7 +405,11 @@ function WeekTimetable({
         })}
       </div>
 
-      <div className="wk-body" style={{ height: `${(WEEK_END_MIN - WEEK_START_MIN) / 60 * WK_HOUR_PX}px` }}>
+      <div
+        className="wk-body"
+        ref={bodyRef}
+        style={{ height: `${(WEEK_END_MIN - WEEK_START_MIN) / 60 * WK_HOUR_PX}px` }}
+      >
         <div className="wk-times" aria-hidden="true">
           {hourLabels.map((hour) => {
             const offset = (hour - 6) * WK_HOUR_PX;
@@ -281,26 +444,67 @@ function WeekTimetable({
                 const end = timeToMinutes(block.endTime);
                 const top = ((start - WEEK_START_MIN) / 60) * WK_HOUR_PX;
                 const height = Math.max(22, ((end - start) / 60) * WK_HOUR_PX - 2);
+                const isSelected = selectedBlockId === block.id;
+                const isDraggingSource = blockPreview?.block.id === block.id;
                 return (
                   <button
                     key={block.id}
                     type="button"
-                    className="wk-block"
+                    className={`wk-block ${isSelected ? 'is-selected' : ''} ${
+                      isDraggingSource ? 'is-dragging-source' : ''
+                    }`}
                     data-cat={block.category}
                     style={{ top: `${top + 1}px`, height: `${height}px` }}
-                    onClick={() => onOpenBlock(block)}
+                    aria-pressed={isSelected}
+                    onPointerDown={(event) => handleBlockPointerDown(event, block)}
+                    onPointerMove={handleBlockPointerMove}
+                    onPointerUp={(event) => finishBlockDrag(event, false)}
+                    onPointerCancel={(event) => finishBlockDrag(event, true)}
+                    onClick={() => {
+                      if (suppressClickRef.current) {
+                        suppressClickRef.current = false;
+                        return;
+                      }
+                      onSelectBlock(block.id);
+                    }}
+                    onDoubleClick={() => onOpenBlock(block)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter') {
+                        event.preventDefault();
+                        onOpenBlock(block);
+                      }
+                    }}
                     title={`${block.title} · ${CATEGORY_LABELS[block.category]} · ${formatTime(block.startTime)} – ${formatTime(
                       block.endTime
                     )}${block.notes ? ` · ${block.notes}` : ''}`}
                   >
+                    <span className="wk-resize wk-resize-top" data-handle="top" aria-hidden="true" />
                     <span className="wk-block-title">{block.title}</span>
                     <span className="wk-block-meta">
                       {formatTime(block.startTime)} – {formatTime(block.endTime)}
                     </span>
                     <span className="wk-block-tag">{CATEGORY_LABELS[block.category]}</span>
+                    <span className="wk-resize wk-resize-bottom" data-handle="bottom" aria-hidden="true" />
                   </button>
                 );
               })}
+
+              {blockPreview?.date === date && (
+                <div
+                  className="wk-block-preview"
+                  data-cat={blockPreview.block.category}
+                  aria-hidden="true"
+                  style={{
+                    top: `${((blockPreview.startMin - WEEK_START_MIN) / 60) * WK_HOUR_PX + 1}px`,
+                    height: `${Math.max(22, ((blockPreview.endMin - blockPreview.startMin) / 60) * WK_HOUR_PX - 2)}px`,
+                  }}
+                >
+                  <span className="wk-block-title">{blockPreview.block.title}</span>
+                  <span className="wk-block-meta">
+                    {formatTime(minutesToTime(blockPreview.startMin))} – {formatTime(minutesToTime(blockPreview.endMin))}
+                  </span>
+                </div>
+              )}
 
               {drag?.date === date && (
                 <div
@@ -313,6 +517,16 @@ function WeekTimetable({
                   <span>
                     {formatTime(minutesToTime(drag.startMin))} – {formatTime(minutesToTime(drag.endMin))}
                   </span>
+                </div>
+              )}
+
+              {isToday && nowMin >= WEEK_START_MIN && nowMin <= WEEK_END_MIN && (
+                <div
+                  className="wk-now"
+                  style={{ top: `${((nowMin - WEEK_START_MIN) / 60) * WK_HOUR_PX}px` }}
+                  aria-hidden="true"
+                >
+                  <span className="wk-now-dot" />
                 </div>
               )}
             </div>
@@ -407,6 +621,7 @@ export function PlanningPage({ day, selectedDate, onDayUpdate, onSelectDate }: P
   const [weekLoading, setWeekLoading] = useState(true);
   const [weekError, setWeekError] = useState<string | null>(null);
   const [weekRefresh, setWeekRefresh] = useState(0);
+  const [selectedBlockId, setSelectedBlockId] = useState<number | null>(null);
   const [blockDraft, setBlockDraft] = useState<BlockDraft | null>(null);
   const [blockBusy, setBlockBusy] = useState(false);
   const [blockError, setBlockError] = useState<string | null>(null);
@@ -730,6 +945,7 @@ export function PlanningPage({ day, selectedDate, onDayUpdate, onSelectDate }: P
       );
       if (response.day.date === day.date) onDayUpdate(response.day);
       setWeekRefresh((value) => value + 1);
+      if (selectedBlockId === blockDraft.id) setSelectedBlockId(null);
       setBlockDraft(null);
       notify('Time block deleted.', 'default');
     } catch (error) {
@@ -738,6 +954,88 @@ export function PlanningPage({ day, selectedDate, onDayUpdate, onSelectDate }: P
       setBlockBusy(false);
     }
   }
+
+  function handleBlockChange(block: PlanningBlock, date: string, startMin: number, endMin: number) {
+    const startTime = minutesToTime(startMin);
+    const endTime = minutesToTime(endMin);
+    if (block.date === date && block.startTime === startTime && block.endTime === endTime) return;
+    const previous = weekBlocks;
+    const movedFromSelected = block.date === day.date && date !== block.date;
+    setWeekBlocks((current) =>
+      current.map((entry) => (entry.id === block.id ? { ...entry, date, startTime, endTime } : entry))
+    );
+    void (async () => {
+      try {
+        const response = await api<DayResponse>(`/api/planning/${block.id}`, {
+          method: 'PUT',
+          body: {
+            date,
+            title: block.title,
+            startTime,
+            endTime,
+            category: block.category,
+            notes: block.notes,
+          },
+        });
+        if (response.day.date === day.date) {
+          onDayUpdate(response.day);
+        } else if (movedFromSelected) {
+          const refreshed = await api<DayResponse>(`/api/day/${day.date}`);
+          onDayUpdate(refreshed.day);
+        }
+      } catch (error) {
+        setWeekBlocks(previous);
+        notify(errorMessage(error), 'error');
+      }
+    })();
+  }
+
+  async function deleteBlockById(block: PlanningBlock) {
+    if (blockDraft !== null) return;
+    setSelectedBlockId(null);
+    setWeekBlocks((current) => current.filter((entry) => entry.id !== block.id));
+    try {
+      const response = await api<DayResponse>(
+        `/api/planning/${block.id}?date=${encodeURIComponent(block.date)}`,
+        { method: 'DELETE' }
+      );
+      if (response.day.date === day.date) onDayUpdate(response.day);
+      notify('Time block deleted.', 'default');
+    } catch (error) {
+      notify(errorMessage(error), 'error');
+      setWeekRefresh((value) => value + 1);
+    }
+  }
+
+  // Backspace or Delete removes the selected time block.
+  useEffect(() => {
+    if (view !== 'week' || selectedBlockId === null) return;
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key !== 'Backspace' && event.key !== 'Delete') return;
+      if (event.defaultPrevented) return;
+      if (blockDraft !== null || eventDraft !== null) return;
+      const target = event.target as HTMLElement | null;
+      if (target) {
+        const tag = target.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable) return;
+        if ((tag === 'BUTTON' || tag === 'A') && !target.classList.contains('wk-block')) return;
+      }
+      const block = weekBlocks.find((entry) => entry.id === selectedBlockId);
+      if (!block) return;
+      event.preventDefault();
+      void deleteBlockById(block);
+    }
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view, selectedBlockId, weekBlocks, blockDraft, eventDraft, day.date]);
+
+  // Drop the selection when its block leaves the loaded week.
+  useEffect(() => {
+    if (selectedBlockId !== null && !weekBlocks.some((block) => block.id === selectedBlockId)) {
+      setSelectedBlockId(null);
+    }
+  }, [selectedBlockId, weekBlocks]);
 
   /* ----------------------------- Event editor ------------------------------ */
 
@@ -990,7 +1288,10 @@ export function PlanningPage({ day, selectedDate, onDayUpdate, onSelectDate }: P
               type="button"
               className={view === 'month' ? 'is-active' : ''}
               aria-pressed={view === 'month'}
-              onClick={() => setView('month')}
+              onClick={() => {
+                setView('month');
+                setSelectedBlockId(null);
+              }}
             >
               <CalendarDays size={14} aria-hidden="true" />
               Month
@@ -1100,15 +1401,19 @@ export function PlanningPage({ day, selectedDate, onDayUpdate, onSelectDate }: P
                       days={weekDays}
                       blocksByDate={blocksByDate}
                       selectedDate={selectedDate}
+                      selectedBlockId={selectedBlockId}
                       today={today}
+                      onSelectBlock={setSelectedBlockId}
                       onOpenBlock={openEditBlock}
                       onCreateBlock={openCreateBlock}
+                      onChangeBlock={handleBlockChange}
                       onSelectDate={onSelectDate}
                     />
                   </div>
                 </div>
                 <p className="planner-hint">
-                  Drag down a day column to set a time range. Click a day heading to show it on Overview.
+                  Click a block to select it. Drag it to move, drag its top or bottom edge to resize, or press Delete to
+                  remove it. Double-click to edit. Drag down an empty column to add a block.
                 </p>
               </>
             )}
