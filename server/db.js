@@ -217,6 +217,42 @@ db.exec(`
     created_at TEXT NOT NULL
   );
   CREATE INDEX IF NOT EXISTS idx_saved_meals_user ON saved_meals(user_id);
+
+  CREATE TABLE IF NOT EXISTS study_reflections (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    session_id INTEGER,
+    date TEXT NOT NULL,
+    subject_name TEXT NOT NULL DEFAULT '',
+    minutes INTEGER NOT NULL DEFAULT 0,
+    mode TEXT NOT NULL DEFAULT 'countdown',
+    focus INTEGER NOT NULL,
+    productivity INTEGER NOT NULL,
+    distractors TEXT NOT NULL DEFAULT '[]',
+    helpers TEXT NOT NULL DEFAULT '[]',
+    note TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_reflections_user_date ON study_reflections(user_id, date);
+
+  CREATE TABLE IF NOT EXISTS time_capsules (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    title TEXT NOT NULL DEFAULT '',
+    body TEXT NOT NULL,
+    unlock_date TEXT NOT NULL,
+    written_date TEXT NOT NULL,
+    snapshot TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_capsules_user ON time_capsules(user_id, unlock_date);
+
+  CREATE TABLE IF NOT EXISTS milestones (
+    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    target_date TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
 `);
 
 // Add newer study-session columns to databases created before they existed.

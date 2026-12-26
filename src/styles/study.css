@@ -1164,3 +1164,98 @@
     margin-left: auto;
   }
 }
+
+/* --------------------------- Session reflection --------------------------- */
+
+.reflect-form {
+  gap: 14px;
+}
+.reflect-rating {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.reflect-scale {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+}
+.reflect-rate-btn {
+  height: 38px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--ink-2);
+  font-family: var(--font-mono);
+  font-size: 14px;
+  font-weight: 600;
+  transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+.reflect-rate-btn:hover:not(:disabled) {
+  border-color: var(--faint);
+  color: var(--ink);
+}
+.reflect-rate-btn.is-active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.reflect-rate-btn:disabled {
+  opacity: 0.6;
+}
+.reflect-scale-hint {
+  margin-top: -6px;
+  font-size: 11px;
+  color: var(--faint);
+}
+.reflect-followup {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-2);
+}
+.reflect-question {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.reflect-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.reflect-tag {
+  height: 30px;
+  padding: 0 11px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 540;
+  white-space: nowrap;
+  transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+.reflect-tag:hover:not(:disabled) {
+  border-color: var(--line-strong);
+  color: var(--ink);
+}
+.reflect-tag.is-active {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+  color: var(--danger);
+  box-shadow: 0 0 0 1px var(--danger);
+}
+.reflect-tag.is-helper.is-active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.reflect-tag:disabled {
+  opacity: 0.6;
+}

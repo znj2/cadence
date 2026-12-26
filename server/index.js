@@ -26,6 +26,7 @@ import {
   weekdayForDate,
 } from './day.js';
 import { estimateNutrition } from './nutrition.js';
+import { buildWeeklyAnalysis } from './coach.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -573,21 +574,23 @@ app.post('/api/study/sessions', (req, res) => {
   }
 
   const label = labelInput || subject?.name || 'Focus session';
-  db.prepare(
-    `INSERT INTO study_sessions (user_id, date, minutes, label, subject_id, subject_name, subject_color, mode, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  ).run(
-    userId,
-    date,
-    minutes,
-    label,
-    subject?.id ?? null,
-    subject?.name ?? '',
-    subject?.color ?? '',
-    mode,
-    nowIso()
-  );
-  res.status(201).json({ day: buildDay(userId, date) });
+  const info = db
+    .prepare(
+      `INSERT INTO study_sessions (user_id, date, minutes, label, subject_id, subject_name, subject_color, mode, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+    .run(
+      userId,
+      date,
+      minutes,
+      label,
+      subject?.id ?? null,
+      subject?.name ?? '',
+      subject?.color ?? '',
+      mode,
+      nowIso()
+    );
+  res.status(201).json({ day: buildDay(userId, date), sessionId: Number(info.lastInsertRowid) });
 });
 
 app.delete('/api/study/sessions/:id', (req, res) => {
@@ -598,6 +601,102 @@ app.delete('/api/study/sessions/:id', (req, res) => {
   const date = req.query.date ? requireDate(req.query.date) : row.date;
   db.prepare('DELETE FROM study_sessions WHERE id = ? AND user_id = ?').run(id, userId);
   res.json({ day: buildDay(userId, date) });
+});
+
+/* ---------------------------- Study reflections --------------------------- */
+
+const REFLECTION_TAGS_LIMIT = 12;
+
+function normalizeTagList(value, label) {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value)) throw new HttpError(400, `${label} must be a list.`);
+  if (value.length > REFLECTION_TAGS_LIMIT) {
+    throw new HttpError(400, `Use up to ${REFLECTION_TAGS_LIMIT} ${label.toLowerCase()}.`);
+  }
+  const tags = [];
+  for (const item of value) {
+    if (typeof item !== 'string') throw new HttpError(400, `${label} must be text.`);
+    const tag = item.replace(/\s+/g, ' ').trim().slice(0, 40);
+    if (tag && !tags.includes(tag)) tags.push(tag);
+  }
+  return tags;
+}
+
+function reflectionFromRow(row) {
+  const safeList = (raw) => {
+    try {
+      const parsed = JSON.parse(raw || '[]');
+      return Array.isArray(parsed) ? parsed.map((item) => String(item)) : [];
+    } catch {
+      return [];
+    }
+  };
+  return {
+    id: row.id,
+    sessionId: row.session_id ?? null,
+    date: row.date,
+    subjectName: row.subject_name || '',
+    minutes: Number(row.minutes) || 0,
+    mode: row.mode || 'countdown',
+    focus: Number(row.focus),
+    productivity: Number(row.productivity),
+    distractors: safeList(row.distractors),
+    helpers: safeList(row.helpers),
+    note: row.note || '',
+    createdAt: row.created_at,
+  };
+}
+
+app.post('/api/study/reflections', (req, res) => {
+  const userId = req.user.id;
+  const body = req.body || {};
+  const date = requireDate(body.date);
+  const focus = requireNumber(body.focus, 'Focus rating', { min: 1, max: 5, integer: true });
+  const productivity = requireNumber(body.productivity, 'Productivity rating', { min: 1, max: 5, integer: true });
+  let sessionId = null;
+  if (body.sessionId !== undefined && body.sessionId !== null && body.sessionId !== '') {
+    const id = parseId(body.sessionId, 'session');
+    const row = db.prepare('SELECT id FROM study_sessions WHERE id = ? AND user_id = ?').get(id, userId);
+    if (!row) throw new HttpError(404, 'Study session not found.');
+    sessionId = id;
+  }
+  const subjectName =
+    typeof body.subjectName === 'string' ? body.subjectName.replace(/\s+/g, ' ').trim().slice(0, 60) : '';
+  const mode = body.mode === undefined ? 'countdown' : body.mode;
+  if (!SESSION_MODES.includes(mode)) throw new HttpError(400, 'Choose a valid session mode.');
+  const minutes =
+    body.minutes === undefined || body.minutes === null
+      ? 0
+      : requireNumber(body.minutes, 'Minutes', { min: 0, max: 1440, integer: true });
+  const distractors = normalizeTagList(body.distractors, 'Distractions');
+  const helpers = normalizeTagList(body.helpers, 'Focus helpers');
+  if (body.note !== undefined && body.note !== null && typeof body.note !== 'string') {
+    throw new HttpError(400, 'Reflection note must be text.');
+  }
+  const note = typeof body.note === 'string' ? body.note.trim().slice(0, 300) : '';
+  const info = db
+    .prepare(
+      `INSERT INTO study_reflections (user_id, session_id, date, subject_name, minutes, mode, focus, productivity, distractors, helpers, note, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+    .run(
+      userId,
+      sessionId,
+      date,
+      subjectName,
+      minutes,
+      mode,
+      focus,
+      productivity,
+      JSON.stringify(distractors),
+      JSON.stringify(helpers),
+      note,
+      nowIso()
+    );
+  const row = db
+    .prepare('SELECT * FROM study_reflections WHERE id = ? AND user_id = ?')
+    .get(Number(info.lastInsertRowid), userId);
+  res.status(201).json({ reflection: reflectionFromRow(row) });
 });
 
 /* ----------------------------- Planning ---------------------------- */
@@ -1478,6 +1577,126 @@ app.get('/api/weekly-wrap', (req, res) => {
   res.json({ wrap: buildWeeklyWrap(req.user.id, start) });
 });
 
+app.post('/api/weekly-wrap/analysis', async (req, res, next) => {
+  try {
+    const start = req.body?.start === undefined ? todayKey() : requireDate(req.body.start, 'week start');
+    const analysis = await buildWeeklyAnalysis(req.user.id, start);
+    res.json({ analysis });
+  } catch (error) {
+    next(error);
+  }
+});
+
+/* ---------------------------- Time capsules ------------------------------ */
+
+const MAX_CAPSULES = 50;
+const MAX_CAPSULE_CHARS = 5000;
+
+function buildCapsuleSnapshot(userId, date) {
+  const day = buildDay(userId, date);
+  return {
+    date,
+    progressPercent: day.progress.percent,
+    studyMinutes: day.study.minutes,
+    sleepHours: day.sleep.hours,
+    screenMin: day.screen.actualMin,
+    waterMl: day.water.actualMl,
+    habitsDone: day.habits.filter((habit) => habit.done).length,
+    habitsTotal: day.habits.length,
+    workoutDone: day.workout.session.doneCount,
+    workoutTotal: day.workout.totalExercises,
+    workoutName: day.workout.plan.name || '',
+    calories: Math.round(day.nutrition.calories),
+    protein: Math.round(day.nutrition.protein * 10) / 10,
+    companionLevel: day.companion.level,
+  };
+}
+
+function capsuleFromRow(row) {
+  const unlocked = row.unlock_date <= todayKey();
+  let snapshot = null;
+  if (unlocked) {
+    try {
+      snapshot = JSON.parse(row.snapshot || '{}');
+    } catch {
+      snapshot = {};
+    }
+  }
+  return {
+    id: row.id,
+    title: row.title || '',
+    unlockDate: row.unlock_date,
+    writtenDate: row.written_date,
+    createdAt: row.created_at,
+    unlocked,
+    body: unlocked ? row.body : '',
+    snapshot,
+  };
+}
+
+app.get('/api/capsules', (req, res) => {
+  const rows = db.prepare('SELECT * FROM time_capsules WHERE user_id = ? ORDER BY id DESC').all(req.user.id);
+  res.json({ capsules: rows.map(capsuleFromRow), today: todayKey() });
+});
+
+app.post('/api/capsules', (req, res) => {
+  const userId = req.user.id;
+  const body = req.body || {};
+  const titleInput = body.title === undefined || body.title === null ? '' : body.title;
+  if (typeof titleInput !== 'string') throw new HttpError(400, 'Capsule title must be text.');
+  const title = titleInput.replace(/\s+/g, ' ').trim();
+  if (title.length > 80) throw new HttpError(400, 'Capsule title must be 80 characters or fewer.');
+  const content = requireString(body.body, 'Letter', { min: 1, max: MAX_CAPSULE_CHARS });
+  const unlockDate = requireDate(body.unlockDate, 'unlock date');
+  const today = todayKey();
+  if (unlockDate < today) throw new HttpError(400, 'Unlock date must be today or later.');
+  const count = db.prepare('SELECT COUNT(*) AS count FROM time_capsules WHERE user_id = ?').get(userId).count;
+  if (count >= MAX_CAPSULES) throw new HttpError(400, `You can keep up to ${MAX_CAPSULES} time capsules.`);
+  const snapshot = buildCapsuleSnapshot(userId, today);
+  const info = db
+    .prepare(
+      `INSERT INTO time_capsules (user_id, title, body, unlock_date, written_date, snapshot, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    )
+    .run(userId, title, content, unlockDate, today, JSON.stringify(snapshot), nowIso());
+  const row = db
+    .prepare('SELECT * FROM time_capsules WHERE id = ? AND user_id = ?')
+    .get(Number(info.lastInsertRowid), userId);
+  res.status(201).json({ capsule: capsuleFromRow(row) });
+});
+
+app.delete('/api/capsules/:id', (req, res) => {
+  const userId = req.user.id;
+  const id = parseId(req.params.id, 'capsule');
+  const existing = db.prepare('SELECT id FROM time_capsules WHERE id = ? AND user_id = ?').get(id, userId);
+  if (!existing) throw new HttpError(404, 'Time capsule not found.');
+  db.prepare('DELETE FROM time_capsules WHERE id = ? AND user_id = ?').run(id, userId);
+  res.json({ ok: true, id });
+});
+
+/* ----------------------------- Milestone --------------------------------- */
+
+app.get('/api/milestone', (req, res) => {
+  const row = db.prepare('SELECT name, target_date FROM milestones WHERE user_id = ?').get(req.user.id);
+  res.json({ milestone: row ? { name: row.name, targetDate: row.target_date } : null });
+});
+
+app.put('/api/milestone', (req, res) => {
+  const userId = req.user.id;
+  const body = req.body || {};
+  if (body.name === null && body.targetDate === null) {
+    db.prepare('DELETE FROM milestones WHERE user_id = ?').run(userId);
+    return res.json({ milestone: null });
+  }
+  const name = requireString(body.name, 'Milestone name', { max: 60 });
+  const targetDate = requireDate(body.targetDate, 'milestone date');
+  db.prepare(
+    `INSERT INTO milestones (user_id, name, target_date, updated_at) VALUES (?, ?, ?, ?)
+     ON CONFLICT(user_id) DO UPDATE SET name = excluded.name, target_date = excluded.target_date, updated_at = excluded.updated_at`
+  ).run(userId, name, targetDate, nowIso());
+  res.json({ milestone: { name, targetDate } });
+});
+
 function safeJsonArray(raw) {
   try {
     const parsed = JSON.parse(raw || '[]');
@@ -1560,6 +1779,43 @@ app.get('/api/export', (req, res) => {
          FROM saved_meals WHERE user_id = ? ORDER BY id ASC`
       )
       .all(userId),
+    studyReflections: db
+      .prepare(
+        `SELECT id, session_id AS sessionId, date, subject_name AS subjectName, minutes, mode, focus, productivity,
+                distractors, helpers, note, created_at AS createdAt
+         FROM study_reflections WHERE user_id = ? ORDER BY date ASC, id ASC`
+      )
+      .all(userId)
+      .map((row) => {
+        const safeList = (raw) => {
+          try {
+            const parsed = JSON.parse(raw || '[]');
+            return Array.isArray(parsed) ? parsed : [];
+          } catch {
+            return [];
+          }
+        };
+        return { ...row, distractors: safeList(row.distractors), helpers: safeList(row.helpers) };
+      }),
+    timeCapsules: db
+      .prepare(
+        `SELECT id, title, body, unlock_date AS unlockDate, written_date AS writtenDate, snapshot, created_at AS createdAt
+         FROM time_capsules WHERE user_id = ? ORDER BY id ASC`
+      )
+      .all(userId)
+      .map((row) => {
+        let parsed = {};
+        try {
+          parsed = JSON.parse(row.snapshot || '{}');
+        } catch {
+          parsed = {};
+        }
+        return { ...row, snapshot: parsed };
+      }),
+    milestone: (() => {
+      const row = db.prepare('SELECT name, target_date AS targetDate, updated_at AS updatedAt FROM milestones WHERE user_id = ?').get(userId);
+      return row || null;
+    })(),
     workoutPlans: db
       .prepare('SELECT weekday, split_name AS splitName, exercises, updated_at AS updatedAt FROM workout_plans WHERE user_id = ? ORDER BY weekday ASC')
       .all(userId)

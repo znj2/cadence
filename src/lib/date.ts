@@ -165,3 +165,42 @@ export function greetingForHour(hour: number): string {
   if (hour >= 12 && hour < 18) return 'Good afternoon';
   return 'Good evening';
 }
+
+export function daysBetweenKeys(fromKey: string, toKey: string): number {
+  const fromMs = Date.parse(`${fromKey}T00:00:00Z`);
+  const toMs = Date.parse(`${toKey}T00:00:00Z`);
+  if (!Number.isFinite(fromMs) || !Number.isFinite(toMs)) return 0;
+  return Math.round((toMs - fromMs) / 86400000);
+}
+
+// Formats a future date in a clean countdown: days, weeks, or months + weeks + days.
+export function formatCountdown(targetDate: string, fromDate = todayKey()): string {
+  const days = daysBetweenKeys(fromDate, targetDate);
+  if (days < 0) return 'Done';
+  if (days === 0) return 'Today';
+  if (days < 7) return `${days} ${days === 1 ? 'day' : 'days'} left`;
+  if (days < 30) {
+    const weeks = Math.floor(days / 7);
+    const rest = days % 7;
+    const parts = [`${weeks} ${weeks === 1 ? 'wk' : 'wks'}`];
+    if (rest > 0) parts.push(`${rest} ${rest === 1 ? 'day' : 'days'}`);
+    return parts.join(', ');
+  }
+  const [targetYear, targetMonth] = targetDate.split('-').map(Number);
+  const [fromYear, fromMonth, fromDay] = fromDate.split('-').map(Number);
+  let months = (targetYear - fromYear) * 12 + (targetMonth - fromMonth);
+  if (months > 0) {
+    const anniversary = new Date(Date.UTC(fromYear, fromMonth - 1 + months, fromDay));
+    if (anniversary.getTime() > Date.parse(`${targetDate}T00:00:00Z`)) months -= 1;
+  }
+  months = Math.max(1, months);
+  const anniversary = new Date(Date.UTC(fromYear, fromMonth - 1 + months, fromDay));
+  const anchorKey = anniversary.toISOString().slice(0, 10);
+  const remaining = Math.max(0, daysBetweenKeys(anchorKey, targetDate));
+  const weeks = Math.floor(remaining / 7);
+  const rest = remaining % 7;
+  const parts = [`${months} ${months === 1 ? 'mo' : 'mos'}`];
+  if (weeks > 0) parts.push(`${weeks} ${weeks === 1 ? 'wk' : 'wks'}`);
+  if (rest > 0) parts.push(`${rest} ${rest === 1 ? 'day' : 'days'}`);
+  return parts.join(', ');
+}

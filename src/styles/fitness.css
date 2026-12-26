@@ -1141,3 +1141,58 @@
     width: 100%;
   }
 }
+
+/* ----------------------------- Manual meal logger ------------------------- */
+
+.nut-meal-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.nut-meal-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.nut-meal-save {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface-2);
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 550;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+}
+.nut-meal-save:hover {
+  border-color: var(--line-strong);
+  color: var(--ink);
+}
+.nut-meal-save input {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.nut-meal-save svg {
+  color: var(--muted);
+}
+.nut-meal-save:has(input:checked) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+.nut-meal-save:has(input:checked) svg {
+  color: var(--accent-ink);
+}
+.nut-meal-actions .btn {
+  height: 36px;
+}

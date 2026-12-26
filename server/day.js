@@ -65,7 +65,7 @@ export function normalizeExerciseTracking(value, name) {
   return isCardioExerciseName(name) ? 'cardio' : 'strength';
 }
 
-function startOfWeek(dateKey) {
+export function startOfWeek(dateKey) {
   const weekday = weekdayForDate(dateKey);
   const offset = (weekday + 6) % 7; // Monday = 0
   return addDays(dateKey, -offset);

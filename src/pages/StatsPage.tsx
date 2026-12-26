@@ -49,6 +49,8 @@ import type {
   StudyColor,
   StudyWindow,
   TrendPoint,
+  WeeklyAnalysis,
+  WeeklyAnalysisResponse,
   WeeklyWrap,
 } from '../types';
 
@@ -928,6 +930,9 @@ function WeeklyWrapCard({
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   const [downloading, setDownloading] = useState(false);
+  const [analysis, setAnalysis] = useState<WeeklyAnalysis | null>(null);
+  const [analysisLoading, setAnalysisLoading] = useState(false);
+  const [analysisError, setAnalysisError] = useState<string | null>(null);
   const wrapStart = addDaysKey(currentMonday, -7 * offset);
 
   const weekOptions = Array.from({ length: WRAP_WEEK_OPTIONS }, (_, index) => {
@@ -955,6 +960,23 @@ function WeeklyWrapCard({
       });
     return () => controller.abort();
   }, [active, wrapStart, day, reloadKey]);
+
+  async function handleAnalyse() {
+    if (!wrap || analysisLoading) return;
+    setAnalysisLoading(true);
+    setAnalysisError(null);
+    try {
+      const response = await api<WeeklyAnalysisResponse>('/api/weekly-wrap/analysis', {
+        method: 'POST',
+        body: { start: wrapStart },
+      });
+      setAnalysis(response.analysis);
+    } catch (analyseError) {
+      setAnalysisError(errorMessage(analyseError));
+    } finally {
+      setAnalysisLoading(false);
+    }
+  }
 
   async function handleDownload() {
     if (!wrap || downloading) return;
@@ -992,6 +1014,8 @@ function WeeklyWrapCard({
               aria-label="Choose week for the Weekly Wrap"
               onChange={(event) => {
                 setWrap(null);
+                setAnalysis(null);
+                setAnalysisError(null);
                 setOffset(Number(event.target.value));
               }}
             >
@@ -1002,6 +1026,19 @@ function WeeklyWrapCard({
               ))}
             </select>
           </span>
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            onClick={() => void handleAnalyse()}
+            disabled={!wrap || analysisLoading || loading}
+          >
+            {analysisLoading ? (
+              <Loader2 size={14} className="spin" aria-hidden="true" />
+            ) : (
+              <Sparkles size={14} aria-hidden="true" />
+            )}
+            {analysisLoading ? 'Analysing…' : 'Analyse My Week'}
+          </button>
           <button
             type="button"
             className="btn btn-secondary btn-sm"
@@ -1102,6 +1139,73 @@ function WeeklyWrapCard({
             </div>
           </div>
           <div className="wrap-card-foot">Small choices, seen from above.</div>
+        </div>
+      )}
+
+      {analysisLoading && (
+        <div className="an-coach an-coach-loading" role="status">
+          <Loader2 size={16} className="spin" aria-hidden="true" />
+          <span>Reading your week, your reflection logs and your patterns…</span>
+        </div>
+      )}
+      {!analysisLoading && analysisError && (
+        <div className="an-coach an-coach-error" role="alert">
+          <span>{analysisError}</span>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => void handleAnalyse()}>
+            <RotateCw size={14} aria-hidden="true" />
+            Try again
+          </button>
+        </div>
+      )}
+      {!analysisLoading && analysis && (
+        <div className="an-coach" role="region" aria-label="AI weekly coach analysis">
+          <div className="an-coach-head">
+            <div className="an-coach-title-wrap">
+              <span className="an-coach-icon" aria-hidden="true">
+                <Sparkles size={15} />
+              </span>
+              <div>
+                <span className="an-coach-kicker">AI Coach · Supportive + Brutal Reality Check</span>
+                <p className="an-coach-headline">{analysis.headline}</p>
+              </div>
+            </div>
+            <span className="an-engine-tag">
+              {analysis.generatedBy === 'ai' ? 'AI model' : 'Built-in coach'}
+            </span>
+          </div>
+          <p className="an-coach-meta">
+            {formatMonthDay(analysis.weekStart)} – {formatMDY(analysis.weekEnd)}
+            {analysis.historyUsed
+              ? ` · ${analysis.weeksWithData} weeks of history used`
+              : ' · add 2+ weeks of data for long-term patterns'}
+          </p>
+          <div className="an-coach-grid">
+            <div className="an-coach-block is-wins">
+              <h3 className="an-coach-block-title">Wins</h3>
+              <ul className="an-coach-list">
+                {analysis.wins.map((item, index) => (
+                  <li key={index}>{item}</li>
+                ))}
+              </ul>
+            </div>
+            <div className="an-coach-block is-honest">
+              <h3 className="an-coach-block-title">Honest reality check</h3>
+              <ul className="an-coach-list">
+                {analysis.honest.map((item, index) => (
+                  <li key={index}>{item}</li>
+                ))}
+              </ul>
+            </div>
+            <div className="an-coach-block is-tips">
+              <h3 className="an-coach-block-title">Do this next week</h3>
+              <ul className="an-coach-list">
+                {analysis.tips.map((item, index) => (
+                  <li key={index}>{item}</li>
+                ))}
+              </ul>
+            </div>
+          </div>
+          {analysis.notice && <p className="an-coach-notice">{analysis.notice}</p>}
         </div>
       )}
     </section>

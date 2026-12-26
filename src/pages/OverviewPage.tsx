@@ -1,4 +1,4 @@
-import { useEffect, useState, type KeyboardEvent } from 'react';
+import { useEffect, useState, type FormEvent, type KeyboardEvent } from 'react';
 import {
   Apple,
   ArrowRight,
@@ -8,6 +8,7 @@ import {
   Circle,
   Droplets,
   Dumbbell,
+  Flag,
   Leaf,
   Loader2,
   Monitor,
@@ -20,12 +21,23 @@ import {
 import { api, errorMessage } from '../api';
 import { GoalModals, type GoalEditor } from '../components/GoalModals';
 import { HabitTracker } from '../components/HabitTracker';
+import { Modal } from '../components/Modal';
 import { TimeblockStrip } from '../components/TimeblockStrip';
+import { TimeCapsuleSection } from '../components/TimeCapsule';
 import { useToast } from '../components/Toast';
-import { formatLongDate, formatNum, greetingForHour, isToday, WEEKDAY_LONG } from '../lib/date';
+import {
+  addDaysKey,
+  formatCountdown,
+  formatLongDate,
+  formatNum,
+  greetingForHour,
+  isToday,
+  todayKey,
+  WEEKDAY_LONG,
+} from '../lib/date';
 import { formatCardioTarget } from '../lib/exercise';
 import { QUOTES } from '../quotes';
-import type { ComponentKey, DayBundle, DayResponse, PageKey } from '../types';
+import type { ComponentKey, DayBundle, DayResponse, Milestone, PageKey } from '../types';
 
 interface OverviewPageProps {
   day: DayBundle;
@@ -51,6 +63,25 @@ export function OverviewPage({ day, username, selectedDate, onDayUpdate, onNavig
   const [busy, setBusy] = useState<string | null>(null);
   const [goalEditor, setGoalEditor] = useState<GoalEditor>(null);
   const locked = busy !== null;
+
+  const [milestone, setMilestone] = useState<Milestone | null>(null);
+  const [milestoneOpen, setMilestoneOpen] = useState(false);
+  const [milestoneName, setMilestoneName] = useState('');
+  const [milestoneDate, setMilestoneDate] = useState('');
+  const [milestoneBusy, setMilestoneBusy] = useState(false);
+  const [milestoneError, setMilestoneError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    api<{ milestone: Milestone | null }>('/api/milestone')
+      .then((response) => {
+        if (!cancelled) setMilestone(response.milestone);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
@@ -204,6 +235,58 @@ export function OverviewPage({ day, username, selectedDate, onDayUpdate, onNavig
     if (event.key === 'Enter') event.currentTarget.blur();
   }
 
+  function openMilestoneEditor() {
+    setMilestoneName(milestone?.name ?? '');
+    setMilestoneDate(milestone?.targetDate ?? addDaysKey(todayKey(), 30));
+    setMilestoneError(null);
+    setMilestoneOpen(true);
+  }
+
+  async function handleMilestoneSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (milestoneBusy) return;
+    const name = milestoneName.trim();
+    if (!name) {
+      setMilestoneError('Enter the event name.');
+      return;
+    }
+    if (!milestoneDate) {
+      setMilestoneError('Choose a target date.');
+      return;
+    }
+    setMilestoneBusy(true);
+    setMilestoneError(null);
+    try {
+      const response = await api<{ milestone: Milestone | null }>('/api/milestone', {
+        method: 'PUT',
+        body: { name, targetDate: milestoneDate },
+      });
+      setMilestone(response.milestone);
+      setMilestoneOpen(false);
+      notify('Milestone countdown saved.', 'success');
+    } catch (error) {
+      setMilestoneError(errorMessage(error));
+    } finally {
+      setMilestoneBusy(false);
+    }
+  }
+
+  async function removeMilestone() {
+    if (milestoneBusy) return;
+    setMilestoneBusy(true);
+    setMilestoneError(null);
+    try {
+      await api('/api/milestone', { method: 'PUT', body: { name: null, targetDate: null } });
+      setMilestone(null);
+      setMilestoneOpen(false);
+      notify('Milestone countdown removed.', 'default');
+    } catch (error) {
+      setMilestoneError(errorMessage(error));
+    } finally {
+      setMilestoneBusy(false);
+    }
+  }
+
   const dayWord = isToday(selectedDate) ? 'today' : 'this day';
   const workout = day.workout;
   const plan = workout.plan;
@@ -231,6 +314,28 @@ export function OverviewPage({ day, username, selectedDate, onDayUpdate, onNavig
                 ? 'A blank page. Start with one small thing.'
                 : `${progress.completed} of ${progress.total} active goals complete. Keep the pace gentle.`}
           </p>
+          <div className="overview-head-pill">
+            <button
+              type="button"
+              className={`milestone-pill ${milestone ? '' : 'is-empty'}`}
+              onClick={openMilestoneEditor}
+              title={milestone ? 'Edit milestone countdown' : 'Set a milestone countdown'}
+            >
+              <Flag size={13} aria-hidden="true" />
+              {milestone ? (
+                <>
+                  <span className="milestone-pill-name">{milestone.name}</span>
+                  <span className="milestone-pill-dot" aria-hidden="true">
+                    ·
+                  </span>
+                  <span className="milestone-pill-time">{formatCountdown(milestone.targetDate, todayKey())}</span>
+                </>
+              ) : (
+                <span className="milestone-pill-empty">Set a milestone countdown</span>
+              )}
+              <SlidersHorizontal size={12} aria-hidden="true" className="milestone-pill-edit" />
+            </button>
+          </div>
         </div>
         <div className="quote-card">
           <span className="quote-mark" aria-hidden="true">
@@ -334,6 +439,8 @@ export function OverviewPage({ day, username, selectedDate, onDayUpdate, onNavig
       </section>
 
       <TimeblockStrip date={selectedDate} blocks={day.blocks} onOpenPlanning={() => onNavigate('planning')} />
+
+      <TimeCapsuleSection />
 
       <div className="bento">
         <HabitTracker date={selectedDate} habits={day.habits} onDayUpdate={onDayUpdate} />
@@ -861,6 +968,91 @@ export function OverviewPage({ day, username, selectedDate, onDayUpdate, onNavig
       )}
       {goalEditor === 'nutrition' && (
         <GoalModals.Nutrition date={selectedDate} settings={settings} onClose={() => setGoalEditor(null)} onSaved={onDayUpdate} />
+      )}
+
+      {milestoneOpen && (
+        <Modal
+          open
+          title="Milestone countdown"
+          description="Set one target event. The countdown shows in your Overview header."
+          onClose={() => {
+            if (!milestoneBusy) setMilestoneOpen(false);
+          }}
+          size="md"
+        >
+          <form className="form-stack" onSubmit={handleMilestoneSubmit} noValidate>
+            <div className="field-row">
+              <label className="field">
+                <span className="field-label">Event name</span>
+                <span className="input-wrap">
+                  <input
+                    type="text"
+                    value={milestoneName}
+                    maxLength={60}
+                    placeholder="e.g. GCSEs"
+                    onChange={(event) => {
+                      setMilestoneName(event.target.value);
+                      if (milestoneError) setMilestoneError(null);
+                    }}
+                    disabled={milestoneBusy}
+                    autoFocus
+                  />
+                </span>
+              </label>
+              <label className="field">
+                <span className="field-label">Target date</span>
+                <span className="input-wrap">
+                  <input
+                    type="date"
+                    value={milestoneDate}
+                    onChange={(event) => {
+                      setMilestoneDate(event.target.value);
+                      if (milestoneError) setMilestoneError(null);
+                    }}
+                    disabled={milestoneBusy}
+                  />
+                </span>
+              </label>
+            </div>
+            <p className="form-hint">
+              The countdown shows months, weeks and days when far away, weeks and days under a month, and days left in the
+              final week.
+            </p>
+            {milestoneError && (
+              <div className="form-error" role="alert">
+                {milestoneError}
+              </div>
+            )}
+            <div className="modal-actions">
+              <div>
+                {milestone && (
+                  <button
+                    type="button"
+                    className="btn btn-quiet btn-danger-text"
+                    onClick={() => void removeMilestone()}
+                    disabled={milestoneBusy}
+                  >
+                    Remove
+                  </button>
+                )}
+              </div>
+              <div className="modal-actions-right">
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => setMilestoneOpen(false)}
+                  disabled={milestoneBusy}
+                >
+                  Cancel
+                </button>
+                <button type="submit" className="btn btn-primary" disabled={milestoneBusy}>
+                  {milestoneBusy && <Loader2 size={15} className="spin" aria-hidden="true" />}
+                  Save countdown
+                </button>
+              </div>
+            </div>
+          </form>
+        </Modal>
       )}
     </div>
   );

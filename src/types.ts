@@ -223,6 +223,72 @@ export interface WeeklyWrap {
   companion: { level: number; streak: number };
 }
 
+export interface WeeklyAnalysis {
+  weekStart: string;
+  weekEnd: string;
+  generatedBy: 'ai' | 'builtin';
+  model: string | null;
+  headline: string;
+  wins: string[];
+  honest: string[];
+  tips: string[];
+  historyUsed: boolean;
+  weeksWithData: number;
+  notice: string | null;
+}
+
+export interface WeeklyAnalysisResponse {
+  analysis: WeeklyAnalysis;
+}
+
+export interface StudyReflection {
+  id: number;
+  sessionId: number | null;
+  date: string;
+  subjectName: string;
+  minutes: number;
+  mode: StudySessionMode;
+  focus: number;
+  productivity: number;
+  distractors: string[];
+  helpers: string[];
+  note: string;
+  createdAt: string;
+}
+
+export interface TimeCapsuleSnapshot {
+  date: string;
+  progressPercent: number;
+  studyMinutes: number;
+  sleepHours: number | null;
+  screenMin: number | null;
+  waterMl: number;
+  habitsDone: number;
+  habitsTotal: number;
+  workoutDone: number;
+  workoutTotal: number;
+  workoutName: string;
+  calories: number;
+  protein: number;
+  companionLevel: number;
+}
+
+export interface TimeCapsule {
+  id: number;
+  title: string;
+  unlockDate: string;
+  writtenDate: string;
+  createdAt: string;
+  unlocked: boolean;
+  body: string;
+  snapshot: TimeCapsuleSnapshot | null;
+}
+
+export interface Milestone {
+  name: string;
+  targetDate: string;
+}
+
 export interface SessionResponse {
   day: DayBundle;
   consistency: WorkoutConsistency;

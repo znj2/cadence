@@ -19,6 +19,7 @@ import {
 import { api, errorMessage } from '../api';
 import { playCompletionChime, primeCompletionChime } from '../lib/chime';
 import { Modal } from '../components/Modal';
+import { StudyReflectionModal, type ReflectionPrompt } from '../components/StudyReflectionModal';
 import { StudySounds } from '../components/StudySounds';
 import { SubjectsModal } from '../components/SubjectsModal';
 import { useToast } from '../components/Toast';
@@ -185,6 +186,7 @@ export function StudyPage({ day, selectedDate, onDayUpdate, userId }: StudyPageP
   const [logError, setLogError] = useState<string | null>(null);
 
   const [deletingId, setDeletingId] = useState<number | null>(null);
+  const [reflectionPrompt, setReflectionPrompt] = useState<ReflectionPrompt | null>(null);
 
   const sessions = day.study.sessions;
   const studyMinutes = day.study.minutes;
@@ -310,13 +312,20 @@ export function StudyPage({ day, selectedDate, onDayUpdate, userId }: StudyPageP
   }): Promise<boolean> {
     setCompleting(true);
     try {
-      const response = await api<DayResponse>('/api/study/sessions', {
+      const response = await api<DayResponse & { sessionId?: number }>('/api/study/sessions', {
         method: 'POST',
         body: { date: selectedDate, minutes, subjectId: subject.id, mode },
       });
       onDayUpdate(response.day);
       setLastSaved(message);
       notify(message, 'success');
+      setReflectionPrompt({
+        sessionId: response.sessionId ?? null,
+        date: selectedDate,
+        subjectName: subject.name,
+        minutes,
+        mode,
+      });
       return true;
     } catch (error) {
       notify(errorMessage(error), 'error');
@@ -1197,6 +1206,14 @@ export function StudyPage({ day, selectedDate, onDayUpdate, userId }: StudyPageP
           </div>
         </form>
       </Modal>
+
+      {reflectionPrompt && (
+        <StudyReflectionModal
+          key={`${reflectionPrompt.sessionId ?? 'manual'}-${reflectionPrompt.date}-${reflectionPrompt.minutes}`}
+          prompt={reflectionPrompt}
+          onClose={() => setReflectionPrompt(null)}
+        />
+      )}
     </div>
   );
 }

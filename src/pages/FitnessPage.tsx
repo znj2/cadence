@@ -13,7 +13,6 @@ import {
   Plus,
   RotateCw,
   SlidersHorizontal,
-  Sparkles,
   Target,
   Trash2,
   UtensilsCrossed,
@@ -40,7 +39,6 @@ import type {
   FoodEntry,
   FoodEntryResponse,
   LastExerciseLog,
-  NutritionAiResponse,
   SavedMeal,
   SessionResponse,
   WorkoutConsistency,
@@ -895,15 +893,14 @@ export function FitnessPage({ day, selectedDate, onDayUpdate }: FitnessPageProps
   const goals = nutrition.goals;
   const hasNutritionGoal = goals.calories !== null || goals.protein !== null || goals.carbs !== null || goals.fats !== null;
   const [goalEditor, setGoalEditor] = useState(false);
-  const [agentText, setAgentText] = useState('');
-  const [agentBusy, setAgentBusy] = useState(false);
-  const [agentResult, setAgentResult] = useState<{
-    engine: 'ai' | 'builtin';
-    count: number;
-    calories: number;
-    protein: number;
-    notice: string | null;
-  } | null>(null);
+  const [mealName, setMealName] = useState('');
+  const [mealCalories, setMealCalories] = useState('');
+  const [mealProtein, setMealProtein] = useState('');
+  const [mealCarbs, setMealCarbs] = useState('');
+  const [mealFats, setMealFats] = useState('');
+  const [mealSaveToSaved, setMealSaveToSaved] = useState(false);
+  const [mealBusy, setMealBusy] = useState(false);
+  const [mealError, setMealError] = useState<string | null>(null);
   const [foodBusy, setFoodBusy] = useState<string | null>(null);
   const [foodModal, setFoodModal] = useState<{ entry: FoodEntry | null } | null>(null);
   const [savedMeals, setSavedMeals] = useState<SavedMeal[]>([]);
@@ -989,39 +986,75 @@ export function FitnessPage({ day, selectedDate, onDayUpdate }: FitnessPageProps
     }
   }
 
-  async function handleAgentSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handleMealSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (agentBusy) return;
-    const text = agentText.trim();
-    if (text.length < 2) {
-      notify('Describe what you ate first.', 'error');
+    if (mealBusy) return;
+    const cleanName = mealName.trim();
+    if (!cleanName) {
+      setMealError('Enter the meal name.');
       return;
     }
-    setAgentBusy(true);
+    if (cleanName.length > 80) {
+      setMealError('Meal name must be 80 characters or fewer.');
+      return;
+    }
+    const readNumber = (raw: string, label: string, max: number) => {
+      if (raw.trim() === '') return 0;
+      const number = Number(raw);
+      if (!Number.isFinite(number) || number < 0 || number > max) {
+        throw new Error(`${label} must be between 0 and ${max}.`);
+      }
+      return Math.round(number * 10) / 10;
+    };
+    let macros: { calories: number; protein: number; carbs: number; fats: number };
     try {
-      const response = await api<NutritionAiResponse>('/api/nutrition/ai-log', {
+      macros = {
+        calories: readNumber(mealCalories, 'Calories', 5000),
+        protein: readNumber(mealProtein, 'Protein', 500),
+        carbs: readNumber(mealCarbs, 'Carbs', 800),
+        fats: readNumber(mealFats, 'Fats', 500),
+      };
+    } catch (validationError) {
+      setMealError(errorMessage(validationError));
+      return;
+    }
+    setMealBusy(true);
+    setMealError(null);
+    try {
+      const response = await api<FoodEntryResponse>('/api/nutrition/entries', {
         method: 'POST',
-        body: { date: selectedDate, text },
+        body: { date: selectedDate, name: cleanName, quantity: '', ...macros },
       });
       onDayUpdate(response.day);
-      setAgentText('');
-      setAgentResult({
-        engine: response.engine,
-        count: response.items.length,
-        calories: response.totals.calories,
-        protein: response.totals.protein,
-        notice: response.notice,
-      });
+      let savedToLibrary = false;
+      if (mealSaveToSaved) {
+        try {
+          const saved = await api<{ meal: SavedMeal }>('/api/nutrition/saved', {
+            method: 'POST',
+            body: { name: cleanName, quantity: '', ...macros },
+          });
+          setSavedMeals((current) => [saved.meal, ...current]);
+          savedToLibrary = true;
+        } catch (savedError) {
+          notify(`Meal logged, but it could not be saved: ${errorMessage(savedError)}`, 'error');
+        }
+      }
+      setMealName('');
+      setMealCalories('');
+      setMealProtein('');
+      setMealCarbs('');
+      setMealFats('');
+      setMealSaveToSaved(false);
       notify(
-        `Logged ${response.items.length} ${response.items.length === 1 ? 'item' : 'items'} · ${Math.round(
-          response.totals.calories
-        )} kcal and ${formatNum(response.totals.protein, 1)}g protein.`,
+        savedToLibrary
+          ? `${cleanName} logged and saved to Saved Meals.`
+          : `${cleanName} logged · ${Math.round(macros.calories)} kcal and ${formatNum(macros.protein, 1)}g protein.`,
         'success'
       );
-    } catch (agentError) {
-      notify(errorMessage(agentError), 'error');
+    } catch (mealSubmitError) {
+      setMealError(errorMessage(mealSubmitError));
     } finally {
-      setAgentBusy(false);
+      setMealBusy(false);
     }
   }
 
@@ -1065,8 +1098,8 @@ export function FitnessPage({ day, selectedDate, onDayUpdate }: FitnessPageProps
           <p className="eyebrow">Fitness &amp; nutrition</p>
           <h1 className="page-title">Train with intention. Eat with clarity.</h1>
           <p className="page-subtitle">
-            Build a weekly split that repeats each week. Log today&apos;s sets as you train, then describe meals in
-            plain English and let the nutrition agent do the estimating.
+            Build a weekly split that repeats each week. Log today&apos;s sets as you train, then add meals and macros by
+            hand.
           </p>
         </div>
         <div className="page-stats">
@@ -1709,84 +1742,155 @@ export function FitnessPage({ day, selectedDate, onDayUpdate }: FitnessPageProps
 
       <section className="nut-layout" aria-label="Nutrition">
         <div className="nut-main">
-          <section className="card nut-agent-card" aria-labelledby="agent-title">
+          <section className="card nut-meal-card" aria-labelledby="meal-logger-title">
             <div className="card-head">
               <div className="card-title-wrap">
                 <span className="card-icon" aria-hidden="true">
-                  <Sparkles size={17} />
+                  <UtensilsCrossed size={17} />
                 </span>
                 <div>
-                  <h2 id="agent-title" className="card-title">
-                    AI Nutrition Agent
+                  <h2 id="meal-logger-title" className="card-title">
+                    Manual Meal Logger
                   </h2>
                   <p className="card-sub">
-                    Describe everything you ate in plain English. It splits the meal into items and estimates the macros.
+                    Enter the meal name and macros. It logs{' '}
+                    {isToday(selectedDate) ? 'today' : `on ${formatMediumDate(selectedDate)}`} and updates your daily
+                    progress.
                   </p>
                 </div>
               </div>
             </div>
-            <form className="nut-agent-form" onSubmit={handleAgentSubmit}>
-              <label className="nut-agent-label" htmlFor="nut-agent-input">
-                What did you eat {isToday(selectedDate) ? 'today' : `on ${formatMediumDate(selectedDate)}`}?
+            <form className="nut-meal-form" onSubmit={handleMealSubmit} noValidate>
+              <label className="field">
+                <span className="field-label">Meal name</span>
+                <span className="input-wrap">
+                  <input
+                    type="text"
+                    value={mealName}
+                    maxLength={80}
+                    placeholder="e.g. Chicken rice bowl"
+                    onChange={(event) => {
+                      setMealName(event.target.value);
+                      if (mealError) setMealError(null);
+                    }}
+                    disabled={mealBusy}
+                  />
+                </span>
               </label>
-              <div className="nut-agent-box">
-                <textarea
-                  id="nut-agent-input"
-                  value={agentText}
-                  maxLength={1000}
-                  rows={3}
-                  placeholder="e.g. 2 scrambled eggs on toast, a banana, and a protein shake"
-                  onChange={(event) => setAgentText(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
-                      event.preventDefault();
-                      event.currentTarget.form?.requestSubmit();
-                    }
-                  }}
-                  disabled={agentBusy}
-                />
-                <div className="nut-agent-actions">
-                  <span className="nut-agent-hint">Press Ctrl + Enter to log quickly.</span>
-                  <button
-                    type="submit"
-                    className="btn btn-primary btn-sm"
-                    disabled={agentBusy || agentText.trim().length < 2}
-                  >
-                    {agentBusy ? (
-                      <>
-                        <Loader2 size={14} className="spin" aria-hidden="true" />
-                        Estimating…
-                      </>
-                    ) : (
-                      <>
-                        <Sparkles size={14} aria-hidden="true" />
-                        Estimate &amp; log
-                      </>
-                    )}
-                  </button>
+              <div className="field-row">
+                <label className="field">
+                  <span className="field-label">Calories</span>
+                  <span className="input-wrap">
+                    <input
+                      type="number"
+                      inputMode="decimal"
+                      min={0}
+                      max={5000}
+                      step={1}
+                      value={mealCalories}
+                      placeholder="0"
+                      onChange={(event) => {
+                        setMealCalories(event.target.value);
+                        if (mealError) setMealError(null);
+                      }}
+                      disabled={mealBusy}
+                    />
+                    <span className="input-suffix">kcal</span>
+                  </span>
+                </label>
+                <label className="field">
+                  <span className="field-label">Protein</span>
+                  <span className="input-wrap">
+                    <input
+                      type="number"
+                      inputMode="decimal"
+                      min={0}
+                      max={500}
+                      step={0.1}
+                      value={mealProtein}
+                      placeholder="0"
+                      onChange={(event) => {
+                        setMealProtein(event.target.value);
+                        if (mealError) setMealError(null);
+                      }}
+                      disabled={mealBusy}
+                    />
+                    <span className="input-suffix">g</span>
+                  </span>
+                </label>
+              </div>
+              <div className="field-row">
+                <label className="field">
+                  <span className="field-label">
+                    Carbs <span className="field-optional">optional</span>
+                  </span>
+                  <span className="input-wrap">
+                    <input
+                      type="number"
+                      inputMode="decimal"
+                      min={0}
+                      max={800}
+                      step={0.1}
+                      value={mealCarbs}
+                      placeholder="0"
+                      onChange={(event) => {
+                        setMealCarbs(event.target.value);
+                        if (mealError) setMealError(null);
+                      }}
+                      disabled={mealBusy}
+                    />
+                    <span className="input-suffix">g</span>
+                  </span>
+                </label>
+                <label className="field">
+                  <span className="field-label">
+                    Fats <span className="field-optional">optional</span>
+                  </span>
+                  <span className="input-wrap">
+                    <input
+                      type="number"
+                      inputMode="decimal"
+                      min={0}
+                      max={500}
+                      step={0.1}
+                      value={mealFats}
+                      placeholder="0"
+                      onChange={(event) => {
+                        setMealFats(event.target.value);
+                        if (mealError) setMealError(null);
+                      }}
+                      disabled={mealBusy}
+                    />
+                    <span className="input-suffix">g</span>
+                  </span>
+                </label>
+              </div>
+              {mealError && (
+                <div className="form-error" role="alert">
+                  {mealError}
                 </div>
+              )}
+              <div className="nut-meal-actions">
+                <label className="nut-meal-save">
+                  <input
+                    type="checkbox"
+                    checked={mealSaveToSaved}
+                    onChange={(event) => setMealSaveToSaved(event.target.checked)}
+                    disabled={mealBusy}
+                  />
+                  <BookmarkPlus size={14} aria-hidden="true" />
+                  <span>Save to Saved Meals</span>
+                </label>
+                <button type="submit" className="btn btn-primary btn-sm" disabled={mealBusy || !mealName.trim()}>
+                  {mealBusy ? (
+                    <Loader2 size={14} className="spin" aria-hidden="true" />
+                  ) : (
+                    <Plus size={14} aria-hidden="true" />
+                  )}
+                  Log meal
+                </button>
               </div>
             </form>
-            {agentResult && (
-              <div className={`nut-agent-result ${agentResult.engine === 'ai' ? 'is-ai' : 'is-builtin'}`} role="status">
-                <div className="nut-agent-result-main">
-                  <span className="nut-agent-result-icon" aria-hidden="true">
-                    <Check size={14} strokeWidth={2.8} />
-                  </span>
-                  <span>
-                    Added {agentResult.count} {agentResult.count === 1 ? 'item' : 'items'} ·{' '}
-                    {Math.round(agentResult.calories)} kcal · {formatNum(agentResult.protein, 1)}g protein
-                  </span>
-                  <span className="nut-engine-tag">
-                    {agentResult.engine === 'ai' ? 'AI model estimate' : 'Built-in estimate'}
-                  </span>
-                </div>
-                {agentResult.notice && <p className="nut-agent-notice">{agentResult.notice}</p>}
-              </div>
-            )}
-            <p className="nut-agent-footnote">
-              Estimates are a helpful starting point. Edit any item in the food list below to correct it.
-            </p>
           </section>
 
           <section className="card nut-food-card" aria-labelledby="food-title">
@@ -1821,7 +1925,7 @@ export function FitnessPage({ day, selectedDate, onDayUpdate }: FitnessPageProps
                 </span>
                 <p className="empty-title">Nothing logged yet</p>
                 <p className="empty-text">
-                  Describe your meal in the AI box above, or add an item by hand. Every estimate can be edited or
+                  Log a meal with the Manual Meal Logger above, or add an item by hand. Every entry can be edited or
                   removed here.
                 </p>
               </div>

@@ -308,7 +308,7 @@ export function estimateBuiltin(text) {
 
 /* ------------------------------ AI provider ------------------------------ */
 
-function getAiConfig() {
+export function getAiConfig() {
   const apiKey = process.env.BASETEN_API_KEY || process.env.AI_API_KEY || '';
   if (!apiKey) return null;
   let apiUrl = process.env.BASETEN_API_URL || process.env.AI_API_URL || BASETEN_URL;
