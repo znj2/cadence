@@ -289,6 +289,12 @@ export interface Milestone {
   targetDate: string;
 }
 
+export interface DailyQuote {
+  text: string;
+  source: 'library' | 'ai';
+  date: string;
+}
+
 export interface SessionResponse {
   day: DayBundle;
   consistency: WorkoutConsistency;

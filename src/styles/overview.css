@@ -83,6 +83,11 @@
   text-transform: uppercase;
   color: var(--faint);
 }
+.quote-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
 
 /* --------------------------- Master progress ---------------------------- */
 

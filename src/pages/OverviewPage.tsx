@@ -1,7 +1,6 @@
 import { useEffect, useState, type FormEvent, type KeyboardEvent } from 'react';
 import {
   Apple,
-  ArrowRight,
   ArrowUpRight,
   BookOpen,
   Check,
@@ -13,8 +12,10 @@ import {
   Loader2,
   Monitor,
   Moon,
+  RefreshCw,
   Repeat2,
   SlidersHorizontal,
+  Sparkles,
   Timer,
   type LucideIcon,
 } from 'lucide-react';
@@ -36,8 +37,7 @@ import {
   WEEKDAY_LONG,
 } from '../lib/date';
 import { formatCardioTarget } from '../lib/exercise';
-import { QUOTES } from '../quotes';
-import type { ComponentKey, DayBundle, DayResponse, Milestone, PageKey } from '../types';
+import type { ComponentKey, DailyQuote, DayBundle, DayResponse, Milestone, PageKey } from '../types';
 
 interface OverviewPageProps {
   day: DayBundle;
@@ -90,11 +90,44 @@ export function OverviewPage({ day, username, selectedDate, onDayUpdate, onNavig
   }, []);
   const greeting = greetingForHour(now.getHours());
 
-  const [quoteIndex, setQuoteIndex] = useState(() => Math.floor(Math.random() * QUOTES.length));
+  const [quote, setQuote] = useState<DailyQuote | null>(null);
+  const [quoteBusy, setQuoteBusy] = useState<'next' | 'ai' | null>(null);
+  const [quoteKey, setQuoteKey] = useState(0);
+
   useEffect(() => {
-    const timer = window.setInterval(() => setQuoteIndex((index) => (index + 1) % QUOTES.length), 14000);
-    return () => window.clearInterval(timer);
+    let cancelled = false;
+    api<{ quote: DailyQuote }>('/api/quotes/current')
+      .then((response) => {
+        if (cancelled) return;
+        setQuote(response.quote);
+        setQuoteKey((key) => key + 1);
+      })
+      .catch((error) => {
+        if (!cancelled) notify(errorMessage(error), 'error');
+      });
+    return () => {
+      cancelled = true;
+    };
+    // notify comes from the toast context and is stable for this page.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  async function handleQuoteRefresh(mode: 'next' | 'ai') {
+    if (quoteBusy) return;
+    setQuoteBusy(mode);
+    try {
+      const response = await api<{ quote: DailyQuote }>(
+        mode === 'ai' ? '/api/quotes/ai' : '/api/quotes/next',
+        { method: 'POST' }
+      );
+      setQuote(response.quote);
+      setQuoteKey((key) => key + 1);
+    } catch (error) {
+      notify(errorMessage(error), 'error');
+    } finally {
+      setQuoteBusy(null);
+    }
+  }
 
   const settings = day.settings;
   const progress = day.progress;
@@ -337,24 +370,37 @@ export function OverviewPage({ day, username, selectedDate, onDayUpdate, onNavig
             </button>
           </div>
         </div>
-        <div className="quote-card">
+        <div className="quote-card" aria-busy={quote === null}>
           <span className="quote-mark" aria-hidden="true">
             “
           </span>
-          <p key={quoteIndex} className="quote-text">
-            {QUOTES[quoteIndex]}
+          <p key={quoteKey} className="quote-text">
+            {quote ? quote.text : '\u00a0'}
           </p>
           <div className="quote-foot">
             <span>Daily note</span>
-            <button
-              type="button"
-              className="icon-btn icon-btn-sm"
-              onClick={() => setQuoteIndex((index) => (index + 1) % QUOTES.length)}
-              aria-label="Show another quote"
-              title="Another quote"
-            >
-              <ArrowRight size={15} />
-            </button>
+            <div className="quote-actions">
+              <button
+                type="button"
+                className="icon-btn icon-btn-sm"
+                onClick={() => handleQuoteRefresh('next')}
+                disabled={quoteBusy !== null}
+                aria-label="Show the next unseen quote"
+                title="Next unseen quote"
+              >
+                <RefreshCw size={14} className={quoteBusy === 'next' ? 'spin' : undefined} />
+              </button>
+              <button
+                type="button"
+                className="icon-btn icon-btn-sm"
+                onClick={() => handleQuoteRefresh('ai')}
+                disabled={quoteBusy !== null}
+                aria-label="Generate a new quote with AI"
+                title="Generate a new quote with AI"
+              >
+                <Sparkles size={14} className={quoteBusy === 'ai' ? 'spin' : undefined} />
+              </button>
+            </div>
           </div>
         </div>
       </section>

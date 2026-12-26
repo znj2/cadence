@@ -253,6 +253,23 @@ db.exec(`
     target_date TEXT NOT NULL,
     updated_at TEXT NOT NULL
   );
+
+  CREATE TABLE IF NOT EXISTS quote_seen (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    quote_key TEXT NOT NULL,
+    seen_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, quote_key)
+  );
+  CREATE INDEX IF NOT EXISTS idx_quote_seen_user ON quote_seen(user_id);
+
+  CREATE TABLE IF NOT EXISTS daily_quotes (
+    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    date TEXT NOT NULL,
+    quote_key TEXT NOT NULL,
+    quote_text TEXT NOT NULL,
+    source TEXT NOT NULL DEFAULT 'library',
+    updated_at TEXT NOT NULL
+  );
 `);
 
 // Add newer study-session columns to databases created before they existed.

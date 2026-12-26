@@ -25,8 +25,9 @@ import {
   todayKey,
   weekdayForDate,
 } from './day.js';
-import { estimateNutrition } from './nutrition.js';
+import { aiConfigured, estimateNutrition } from './nutrition.js';
 import { buildWeeklyAnalysis } from './coach.js';
+import { generateAiQuote, getDailyQuote, nextQuote, saveAiQuote } from './quotes.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -1695,6 +1696,39 @@ app.put('/api/milestone', (req, res) => {
      ON CONFLICT(user_id) DO UPDATE SET name = excluded.name, target_date = excluded.target_date, updated_at = excluded.updated_at`
   ).run(userId, name, targetDate, nowIso());
   res.json({ milestone: { name, targetDate } });
+});
+
+/* ------------------------------ Daily quote ------------------------------ */
+
+app.get('/api/quotes/current', (req, res) => {
+  res.json({ quote: getDailyQuote(req.user.id) });
+});
+
+app.post('/api/quotes/next', (req, res) => {
+  res.json({ quote: nextQuote(req.user.id) });
+});
+
+app.post('/api/quotes/ai', async (req, res, next) => {
+  try {
+    if (!aiConfigured()) {
+      throw new HttpError(503, 'AI is not connected yet. Use the refresh icon for the next quote.');
+    }
+    let text = null;
+    try {
+      text = await generateAiQuote();
+    } catch {
+      text = null;
+    }
+    if (!text) {
+      throw new HttpError(
+        502,
+        'The AI could not write a quote right now. Try again, or use the refresh icon for the next quote.'
+      );
+    }
+    res.json({ quote: saveAiQuote(req.user.id, text) });
+  } catch (error) {
+    next(error);
+  }
 });
 
 function safeJsonArray(raw) {
