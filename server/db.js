@@ -19,7 +19,16 @@ db.exec(`
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     username TEXT NOT NULL UNIQUE,
     password_hash TEXT NOT NULL,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    email TEXT,
+    display_name TEXT,
+    trial_start_date TEXT,
+    account_status TEXT NOT NULL DEFAULT 'trial',
+    founding_member INTEGER NOT NULL DEFAULT 0,
+    plan TEXT,
+    subscribed_at TEXT,
+    stripe_customer_id TEXT,
+    stripe_subscription_id TEXT
   );
 
   CREATE TABLE IF NOT EXISTS sessions (
@@ -288,6 +297,18 @@ ensureColumn('settings', 'protein_goal', 'INTEGER');
 ensureColumn('settings', 'carbs_goal', 'INTEGER');
 ensureColumn('settings', 'fats_goal', 'INTEGER');
 ensureColumn('settings', 'fitness_start_date', 'TEXT');
+ensureColumn('users', 'email', 'TEXT');
+ensureColumn('users', 'display_name', 'TEXT');
+ensureColumn('users', 'trial_start_date', 'TEXT');
+ensureColumn('users', 'account_status', "TEXT NOT NULL DEFAULT 'trial'");
+ensureColumn('users', 'founding_member', 'INTEGER NOT NULL DEFAULT 0');
+ensureColumn('users', 'plan', 'TEXT');
+ensureColumn('users', 'subscribed_at', 'TEXT');
+ensureColumn('users', 'stripe_customer_id', 'TEXT');
+ensureColumn('users', 'stripe_subscription_id', 'TEXT');
+
+// One account per email address. Old rows stay valid: SQLite allows many NULL emails.
+db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users(email)');
 
 export function hashPassword(password) {
   const salt = randomBytes(16).toString('hex');
@@ -307,41 +328,81 @@ export function verifyPassword(password, stored) {
   }
 }
 
-// Seed the two fixed profiles once. No tasks, habits, workouts, blocks or logs are seeded.
-const findUser = db.prepare('SELECT id FROM users WHERE username = ?');
-const insertUser = db.prepare('INSERT INTO users (username, password_hash, created_at) VALUES (?, ?, ?)');
+// Founder Lifetime Free accounts. These two emails always keep full access, forever.
+// The original znj / snj profiles become Zoya / Sehar, and each is linked to its email.
+// The user id stays the same, so every habit, log, block and companion unlock stays
+// with the same person. Existing passwords are never reset by this migration.
+const FOUNDER_ACCOUNTS = [
+  { legacy: 'znj', username: 'Zoya', email: 'zoyanjain@gmail.com' },
+  { legacy: 'snj', username: 'Sehar', email: 'seharnjain@gmail.com' },
+];
+export const FOUNDER_EMAILS = FOUNDER_ACCOUNTS.map((account) => account.email);
+
+// Seed only the founder accounts. No tasks, habits, workouts, blocks or logs are seeded,
+// so every new sign-up starts with a completely blank workspace.
+const findUserByUsername = db.prepare('SELECT id FROM users WHERE username = ?');
+const findUserByEmail = db.prepare('SELECT id FROM users WHERE email = ?');
+const insertUser = db.prepare(
+  `INSERT INTO users (username, password_hash, created_at, email, display_name, trial_start_date, account_status)
+   VALUES (?, ?, ?, ?, ?, ?, ?)`
+);
 const ensureSettings = db.prepare('INSERT OR IGNORE INTO settings (user_id, updated_at) VALUES (?, ?)');
 const ensureCompanion = db.prepare('INSERT OR IGNORE INTO companion (user_id, updated_at) VALUES (?, ?)');
 
-// The original znj / snj profiles become Zoya / Sehar. The user id stays the same,
-// so every habit, log, block and companion unlock stays with the same person.
-const PROFILE_RENAMES = [
-  { from: 'znj', to: 'Zoya' },
-  { from: 'snj', to: 'Sehar' },
-];
+const bootNow = new Date().toISOString();
+const bootToday = bootNow.slice(0, 10);
 
 db.exec('BEGIN');
 try {
-  for (const { from, to } of PROFILE_RENAMES) {
-    const legacy = findUser.get(from);
-    const existing = findUser.get(to);
+  for (const account of FOUNDER_ACCOUNTS) {
+    const legacy = findUserByUsername.get(account.legacy);
+    const existing = findUserByUsername.get(account.username);
     if (legacy && !existing) {
       db.prepare('UPDATE users SET username = ?, password_hash = ? WHERE id = ?').run(
-        to,
-        hashPassword(to),
+        account.username,
+        hashPassword(account.username),
         legacy.id
       );
     }
   }
-  for (const username of ['Zoya', 'Sehar']) {
-    let user = findUser.get(username);
+
+  for (const account of FOUNDER_ACCOUNTS) {
+    let user = findUserByEmail.get(account.email) || findUserByUsername.get(account.username);
     if (!user) {
-      insertUser.run(username, hashPassword(username), new Date().toISOString());
-      user = findUser.get(username);
+      insertUser.run(
+        account.username,
+        hashPassword(account.username),
+        bootNow,
+        account.email,
+        account.username,
+        bootToday,
+        'founder_lifetime'
+      );
+      user = findUserByUsername.get(account.username);
     }
-    ensureSettings.run(user.id, new Date().toISOString());
-    ensureCompanion.run(user.id, new Date().toISOString());
+    db.prepare(
+      `UPDATE users
+       SET email = ?,
+           display_name = COALESCE(NULLIF(display_name, ''), username),
+           trial_start_date = COALESCE(trial_start_date, substr(created_at, 1, 10)),
+           account_status = 'founder_lifetime',
+           founding_member = 0
+       WHERE id = ?`
+    ).run(account.email, user.id);
+    ensureSettings.run(user.id, bootNow);
+    ensureCompanion.run(user.id, bootNow);
   }
+
+  // Backfill profile and trial fields for any other account made before this change.
+  db.prepare("UPDATE users SET display_name = username WHERE display_name IS NULL OR display_name = ''").run();
+  db.prepare(
+    'UPDATE users SET trial_start_date = substr(created_at, 1, 10) WHERE trial_start_date IS NULL'
+  ).run();
+  db.prepare(
+    `UPDATE users SET account_status = 'founder_lifetime', founding_member = 0
+     WHERE lower(email) IN (${FOUNDER_EMAILS.map(() => '?').join(', ')})`
+  ).run(...FOUNDER_EMAILS);
+
   db.exec('COMMIT');
 } catch (error) {
   db.exec('ROLLBACK');

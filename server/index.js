@@ -28,6 +28,16 @@ import {
 import { aiConfigured, estimateNutrition } from './nutrition.js';
 import { buildWeeklyAnalysis } from './coach.js';
 import { generateAiQuote, getDailyQuote, nextQuote, saveAiQuote } from './quotes.js';
+import {
+  TRIAL_ENDED_MESSAGE,
+  createCheckoutSession,
+  getBillingSnapshot,
+  getBillingState,
+  getPlan,
+  isFounderEmail,
+  normalizeEmail,
+  publicUser,
+} from './billing.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -96,12 +106,76 @@ function clearSessionCookie(req, res) {
   res.setHeader('Set-Cookie', `${SESSION_COOKIE}=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0${sessionCookieFlags(req)}`);
 }
 
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+function issueSession(req, res, userId) {
+  const token = randomBytes(32).toString('hex');
+  const now = Date.now();
+  db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(now);
+  db.prepare('INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)').run(token, userId, now + SESSION_TTL_MS);
+  setSessionCookie(req, res, token);
+}
+
+// Sign-up takes an optional name. Without one, the email local part becomes a friendly name.
+function displayNameFor(name, email) {
+  const clean = typeof name === 'string' ? name.replace(/\s+/g, ' ').trim() : '';
+  if (clean) return clean.slice(0, 50);
+  const local = email.split('@')[0] || '';
+  const words = local
+    .split(/[._\-+]+/)
+    .filter(Boolean)
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1));
+  return words.join(' ').slice(0, 40).trim() || 'Friend';
+}
+
+// usernames stay unique in the database, so two people can share a first name.
+function uniqueHandle(displayName) {
+  const base = displayName.replace(/\s+/g, ' ').trim().slice(0, 40) || 'Friend';
+  const taken = db.prepare('SELECT 1 AS found FROM users WHERE lower(username) = lower(?)');
+  if (!taken.get(base)) return base;
+  for (let n = 2; n < 200; n += 1) {
+    const candidate = `${base} ${n}`;
+    if (!taken.get(candidate)) return candidate;
+  }
+  return `${base} ${randomBytes(3).toString('hex')}`;
+}
+
+const ACCOUNT_COLUMNS = `u.id, u.username, u.display_name, u.email, u.account_status, u.trial_start_date,
+  u.founding_member, u.plan, u.subscribed_at, u.created_at`;
+
+// Small in-memory limit for the public sign-up and sign-in routes. It slows down
+// password guessing and stops each scrypt hash from being called without limit.
+const AUTH_RATE_WINDOW_MS = 60 * 1000;
+const AUTH_RATE_MAX = 20;
+const authAttempts = new Map();
+
+function authRateLimit(req, res, next) {
+  const now = Date.now();
+  if (authAttempts.size > 5000) {
+    for (const [key, value] of authAttempts) {
+      if (value.resetAt <= now) authAttempts.delete(key);
+    }
+  }
+  const key = req.ip || 'unknown';
+  const entry = authAttempts.get(key);
+  if (!entry || entry.resetAt <= now) {
+    authAttempts.set(key, { count: 1, resetAt: now + AUTH_RATE_WINDOW_MS });
+    return next();
+  }
+  if (entry.count >= AUTH_RATE_MAX) {
+    res.setHeader('Retry-After', String(Math.ceil((entry.resetAt - now) / 1000)));
+    return res.status(429).json({ error: 'Too many attempts. Wait a minute and try again.' });
+  }
+  entry.count += 1;
+  return next();
+}
+
 function requireAuth(req, res, next) {
   const token = readCookie(req, SESSION_COOKIE);
   if (!token) return res.status(401).json({ error: 'Please sign in to continue.' });
   const session = db
     .prepare(
-      `SELECT s.token, s.expires_at AS expiresAt, u.id AS userId, u.username
+      `SELECT s.token, s.expires_at AS expiresAt, ${ACCOUNT_COLUMNS}
        FROM sessions s JOIN users u ON u.id = s.user_id
        WHERE s.token = ?`
     )
@@ -111,7 +185,8 @@ function requireAuth(req, res, next) {
     clearSessionCookie(req, res);
     return res.status(401).json({ error: 'Your session expired. Please sign in again.' });
   }
-  req.user = { id: session.userId, username: session.username };
+  req.account = session;
+  req.user = publicUser(session);
   req.sessionToken = token;
   return next();
 }
@@ -193,24 +268,60 @@ app.get('/api/health', (_req, res) => {
   res.json({ ok: true });
 });
 
-app.post('/api/auth/login', (req, res) => {
-  const { username, password } = req.body || {};
-  if (typeof username !== 'string' || typeof password !== 'string') {
-    throw new HttpError(400, 'Enter your username and password.');
+app.post('/api/auth/signup', authRateLimit, (req, res) => {
+  const body = req.body || {};
+  const email = normalizeEmail(body.email);
+  if (!email || email.length > 254 || !EMAIL_PATTERN.test(email)) {
+    throw new HttpError(400, 'Enter a valid email address.');
   }
-  const user = db
-    .prepare('SELECT id, username, password_hash FROM users WHERE username = ? COLLATE NOCASE')
-    .get(username.trim());
-  if (!user || !verifyPassword(password, user.password_hash)) {
-    throw new HttpError(401, 'Incorrect username or password.');
+  const password = typeof body.password === 'string' ? body.password : '';
+  if (password.length > 200) throw new HttpError(400, 'Password must be 200 characters or fewer.');
+  if (password.trim().length < 8) throw new HttpError(400, 'Password must be at least 8 characters.');
+  if (password.trim().toLowerCase() === email) {
+    throw new HttpError(400, 'Choose a password that is not your email address.');
   }
+  if (body.name !== undefined && body.name !== null && typeof body.name !== 'string') {
+    throw new HttpError(400, 'Name must be text.');
+  }
+  const displayName = displayNameFor(body.name, email);
+  const existing = db.prepare('SELECT id FROM users WHERE email = ?').get(email);
+  if (existing) throw new HttpError(409, 'An account with this email already exists. Sign in instead.');
 
-  const token = randomBytes(32).toString('hex');
-  const now = Date.now();
-  db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(now);
-  db.prepare('INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)').run(token, user.id, now + SESSION_TTL_MS);
-  setSessionCookie(req, res, token);
-  res.json({ user: { id: user.id, username: user.username } });
+  const now = new Date().toISOString();
+  const status = isFounderEmail(email) ? 'founder_lifetime' : 'trial';
+  let userId = 0;
+  transaction(() => {
+    const info = db
+      .prepare(
+        `INSERT INTO users (username, password_hash, created_at, email, display_name, trial_start_date, account_status)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(uniqueHandle(displayName), hashPassword(password), now, email, displayName, todayKey(), status);
+    userId = Number(info.lastInsertRowid);
+    db.prepare('INSERT OR IGNORE INTO settings (user_id, updated_at) VALUES (?, ?)').run(userId, now);
+    db.prepare('INSERT OR IGNORE INTO companion (user_id, updated_at) VALUES (?, ?)').run(userId, now);
+  });
+  issueSession(req, res, userId);
+  const row = db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
+  res.status(201).json({ user: publicUser(row) });
+});
+
+app.post('/api/auth/login', authRateLimit, (req, res) => {
+  const body = req.body || {};
+  const email = normalizeEmail(body.email);
+  const password = typeof body.password === 'string' ? body.password : '';
+  if (!email || !password) throw new HttpError(400, 'Enter your email and password.');
+  let user = db.prepare('SELECT * FROM users WHERE email = ?').get(email);
+  if (!user || !verifyPassword(password, user.password_hash)) {
+    throw new HttpError(401, 'Incorrect email or password.');
+  }
+  // Founder emails always keep Founder Lifetime Free access.
+  if (isFounderEmail(email) && (user.account_status !== 'founder_lifetime' || Number(user.founding_member) === 1)) {
+    db.prepare("UPDATE users SET account_status = 'founder_lifetime', founding_member = 0 WHERE id = ?").run(user.id);
+    user = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id);
+  }
+  issueSession(req, res, user.id);
+  res.json({ user: publicUser(user) });
 });
 
 app.post('/api/auth/logout', (req, res) => {
@@ -230,6 +341,22 @@ app.get('/api/auth/me', requireAuth, (req, res) => {
 
 app.use('/api', requireAuth);
 
+// Day-8 soft lock. A locked account can still read its billing state, refresh its
+// profile, change its password, start checkout and sign out. All other data stays
+// in the database and returns as soon as the account is an active subscriber.
+const UNLOCKED_ACCOUNT_PATHS = new Set([
+  '/api/auth/password',
+  '/api/auth/logout',
+  '/api/auth/me',
+  '/api/billing',
+  '/api/billing/checkout',
+]);
+app.use('/api', (req, res, next) => {
+  const path = req.originalUrl.split('?')[0];
+  if (req.user.hasFullAccess || UNLOCKED_ACCOUNT_PATHS.has(path)) return next();
+  return res.status(402).json({ error: TRIAL_ENDED_MESSAGE, paywall: true });
+});
+
 app.put('/api/auth/password', (req, res) => {
   const userId = req.user.id;
   const currentPassword = typeof req.body?.currentPassword === 'string' ? req.body.currentPassword : '';
@@ -237,11 +364,11 @@ app.put('/api/auth/password', (req, res) => {
   if (!currentPassword || !newPassword) {
     throw new HttpError(400, 'Enter your current password and a new password.');
   }
-  if (newPassword.length < 8) throw new HttpError(400, 'New password must be at least 8 characters.');
   if (newPassword.length > 200) throw new HttpError(400, 'New password must be 200 characters or fewer.');
+  if (newPassword.trim().length < 8) throw new HttpError(400, 'New password must be at least 8 characters.');
 
   const user = db
-    .prepare('SELECT id, username, password_hash FROM users WHERE id = ?')
+    .prepare('SELECT id, username, display_name, email, password_hash FROM users WHERE id = ?')
     .get(userId);
   if (!user) throw new HttpError(404, 'User not found.');
   if (!verifyPassword(currentPassword, user.password_hash)) {
@@ -250,8 +377,11 @@ app.put('/api/auth/password', (req, res) => {
   if (newPassword === currentPassword) {
     throw new HttpError(400, 'New password must be different from your current password.');
   }
-  if (newPassword.toLowerCase() === user.username.toLowerCase()) {
-    throw new HttpError(400, 'Choose a password that is not your username.');
+  const reserved = [user.email, user.username, user.display_name]
+    .filter((value) => typeof value === 'string' && value.trim())
+    .map((value) => value.trim().toLowerCase());
+  if (reserved.includes(newPassword.toLowerCase())) {
+    throw new HttpError(400, 'Choose a password that is not your email or name.');
   }
 
   transaction(() => {
@@ -261,6 +391,46 @@ app.put('/api/auth/password', (req, res) => {
     db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(Date.now());
   });
   res.json({ ok: true });
+});
+
+/* ------------------------------ Billing ------------------------------ */
+
+app.get('/api/billing', (req, res) => {
+  res.json({ billing: getBillingState(req.account) });
+});
+
+// Stripe hook. Without STRIPE_SECRET_KEY this returns a clear "coming soon" notice
+// and no payment is taken. With the key set, it returns a live Checkout URL.
+app.post('/api/billing/checkout', async (req, res, next) => {
+  try {
+    const plan = getPlan(req.body?.plan);
+    if (!plan) throw new HttpError(400, 'Choose a valid plan.');
+    const snapshot = getBillingSnapshot(req.account);
+    if (snapshot.accountStatus === 'founder_lifetime') {
+      throw new HttpError(409, 'Your Founder Lifetime Free account already has full access.');
+    }
+    if (snapshot.accountStatus === 'active_subscriber') {
+      throw new HttpError(409, 'Your subscription is already active.');
+    }
+    if (plan.group === 'founding' && !snapshot.foundingOpen) {
+      throw new HttpError(409, 'All 20 Founding spots are filled. Choose a standard plan instead.');
+    }
+    if (!snapshot.stripeConfigured) {
+      return res.status(503).json({
+        error: 'Stripe Checkout is coming soon. No payment was taken.',
+        code: 'STRIPE_NOT_CONFIGURED',
+      });
+    }
+    let session;
+    try {
+      session = await createCheckoutSession(req.account, plan, `${req.protocol}://${req.get('host')}`);
+    } catch {
+      throw new HttpError(502, 'Stripe Checkout could not start. Please try again in a moment.');
+    }
+    return res.json({ url: session.url, id: session.id });
+  } catch (error) {
+    return next(error);
+  }
 });
 
 app.get('/api/day/:date', (req, res) => {
@@ -1749,7 +1919,7 @@ app.get('/api/export', (req, res) => {
   res.json({
     app: 'Cadence',
     exportedAt: nowIso(),
-    user: { id: req.user.id, username: req.user.username },
+    user: { id: req.user.id, username: req.user.username, email: req.user.email },
     settings: getSettings(userId),
     habits: db
       .prepare('SELECT id, name, created_date AS createdDate, created_at AS createdAt FROM habits WHERE user_id = ? ORDER BY id ASC')

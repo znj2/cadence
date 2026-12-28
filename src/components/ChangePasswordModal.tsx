@@ -6,7 +6,7 @@ import { useToast } from './Toast';
 
 interface ChangePasswordModalProps {
   open: boolean;
-  username: string;
+  email: string;
   onClose: () => void;
 }
 
@@ -51,7 +51,7 @@ function PasswordField({ label, value, onChange, placeholder, autoComplete, disa
   );
 }
 
-export function ChangePasswordModal({ open, username, onClose }: ChangePasswordModalProps) {
+export function ChangePasswordModal({ open, email, onClose }: ChangePasswordModalProps) {
   const { notify } = useToast();
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -84,12 +84,12 @@ export function ChangePasswordModal({ open, username, onClose }: ChangePasswordM
       setError('Fill in all three password fields.');
       return;
     }
-    if (newPassword.length < 8) {
-      setError('New password must be at least 8 characters.');
-      return;
-    }
     if (newPassword.length > 200) {
       setError('New password must be 200 characters or fewer.');
+      return;
+    }
+    if (newPassword.trim().length < 8) {
+      setError('New password must be at least 8 characters.');
       return;
     }
     if (newPassword === currentPassword) {
@@ -107,7 +107,7 @@ export function ChangePasswordModal({ open, username, onClose }: ChangePasswordM
         method: 'PUT',
         body: { currentPassword, newPassword },
       });
-      notify('Password updated. Other devices on this profile are signed out.', 'success', 4800);
+      notify('Password updated. Other devices on this account are signed out.', 'success', 4800);
       onClose();
     } catch (submitError) {
       setError(errorMessage(submitError));
@@ -120,11 +120,11 @@ export function ChangePasswordModal({ open, username, onClose }: ChangePasswordM
     <Modal
       open={open}
       title="Change password"
-      description={`Choose a new password for ${username}. Use at least 8 characters. A longer phrase is safer. Other devices signed in to this profile will be signed out.`}
+      description={`Choose a new password for ${email}. Use at least 8 characters. A longer phrase is safer. Other devices signed in to this account will be signed out.`}
       onClose={requestClose}
     >
       <form className="form-stack" onSubmit={handleSubmit} noValidate>
-        <input type="text" name="username" autoComplete="username" value={username} readOnly hidden />
+        <input type="text" name="username" autoComplete="username" value={email} readOnly hidden />
         <PasswordField
           label="Current password"
           value={currentPassword}

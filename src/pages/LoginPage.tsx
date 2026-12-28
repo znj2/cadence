@@ -1,5 +1,17 @@
-import { useRef, useState, type FormEvent } from 'react';
-import { AlertCircle, ArrowRight, Eye, EyeOff, Loader2, Lock, ShieldCheck, User } from 'lucide-react';
+import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
+import {
+  AlertCircle,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUpRight,
+  Eye,
+  EyeOff,
+  Loader2,
+  Lock,
+  Mail,
+  ShieldCheck,
+  User as UserIcon,
+} from 'lucide-react';
 import { api, errorMessage } from '../api';
 import type { Theme, User as UserType } from '../types';
 import { LogoMark } from '../components/Logo';
@@ -11,38 +23,121 @@ interface LoginPageProps {
   onLogin: (user: UserType) => void;
 }
 
-const PROFILES = ['Zoya', 'Sehar'] as const;
+type AuthMode = 'landing' | 'signin' | 'signup';
+
+const WAITLIST_URL = 'https://tally.so/r/jex1vE';
+const EMAIL_HINT = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+function FormError({ message }: { message: string }) {
+  return (
+    <div className="form-error" role="alert">
+      <AlertCircle size={15} aria-hidden="true" />
+      <span>{message}</span>
+    </div>
+  );
+}
+
+function PasswordInput({
+  value,
+  onChange,
+  placeholder,
+  autoComplete,
+  disabled,
+  inputRef,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  placeholder: string;
+  autoComplete: string;
+  disabled: boolean;
+  inputRef?: RefObject<HTMLInputElement | null>;
+}) {
+  const [show, setShow] = useState(false);
+  return (
+    <span className="input-wrap">
+      <Lock size={16} className="input-icon" aria-hidden="true" />
+      <input
+        ref={inputRef}
+        type={show ? 'text' : 'password'}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        placeholder={placeholder}
+        autoComplete={autoComplete}
+        disabled={disabled}
+      />
+      <button
+        type="button"
+        className="input-action"
+        onClick={() => setShow((current) => !current)}
+        aria-label={show ? 'Hide password' : 'Show password'}
+        tabIndex={-1}
+        disabled={disabled}
+      >
+        {show ? <EyeOff size={16} aria-hidden="true" /> : <Eye size={16} aria-hidden="true" />}
+      </button>
+    </span>
+  );
+}
 
 export function LoginPage({ theme, onToggleTheme, onLogin }: LoginPageProps) {
-  const [username, setUsername] = useState('');
+  const [mode, setMode] = useState<AuthMode>('landing');
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const passwordRef = useRef<HTMLInputElement>(null);
-  const usernameRef = useRef<HTMLInputElement>(null);
+  const nameRef = useRef<HTMLInputElement>(null);
+  const emailRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (mode === 'signup') nameRef.current?.focus();
+    else if (mode === 'signin') emailRef.current?.focus();
+  }, [mode]);
+
+  function go(next: AuthMode) {
+    if (busy) return;
+    setMode(next);
+    setError(null);
+    setPassword('');
+  }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy) return;
-    const cleanUsername = username.trim();
-    if (!cleanUsername || !password) {
-      setError('Enter both your username and password.');
+    if (busy || mode === 'landing') return;
+    const cleanEmail = email.trim().toLowerCase();
+    if (!EMAIL_HINT.test(cleanEmail)) {
+      setError('Enter a valid email address.');
+      return;
+    }
+    if (!password.trim()) {
+      setError(mode === 'signup' ? 'Choose a password with at least 8 characters.' : 'Enter your password.');
+      return;
+    }
+    if (mode === 'signup' && password.trim().length < 8) {
+      setError('Password must be at least 8 characters.');
       return;
     }
     setBusy(true);
     setError(null);
     try {
-      const response = await api<{ user: UserType }>('/api/auth/login', {
-        method: 'POST',
-        body: { username: cleanUsername, password },
-      });
+      const response =
+        mode === 'signup'
+          ? await api<{ user: UserType }>('/api/auth/signup', {
+              method: 'POST',
+              body: { name: name.trim(), email: cleanEmail, password },
+            })
+          : await api<{ user: UserType }>('/api/auth/login', {
+              method: 'POST',
+              body: { email: cleanEmail, password },
+            });
       onLogin(response.user);
     } catch (submitError) {
       setError(errorMessage(submitError));
       setBusy(false);
     }
   }
+
+  const cardLabel = mode === 'landing' ? 'Welcome to Cadence' : mode === 'signup' ? 'Create your account' : 'Sign in';
 
   return (
     <div className="login-page">
@@ -99,121 +194,203 @@ export function LoginPage({ theme, onToggleTheme, onLogin }: LoginPageProps) {
           </div>
         </section>
 
-        <section className="login-card" aria-label="Sign in">
-          <div className="login-card-head">
-            <span className="eyebrow">Welcome back</span>
-            <h2>Sign in to Cadence</h2>
-            <p>Pick a profile or type your username.</p>
-          </div>
-
-          <div className="profile-picker" role="group" aria-label="Profiles">
-            {PROFILES.map((name) => {
-              const selected = username.trim() === name;
-              return (
-                <button
-                  key={name}
-                  type="button"
-                  className={`profile-chip ${selected ? 'is-selected' : ''}`}
-                  aria-pressed={selected}
-                  onClick={() => {
-                    setUsername(name);
-                    setError(null);
-                    passwordRef.current?.focus();
-                  }}
-                >
-                  <span className="avatar avatar-lg" aria-hidden="true">
-                    {name.slice(0, 1).toUpperCase()}
-                  </span>
-                  <span className="profile-chip-copy">
-                    <strong>{name}</strong>
-                    <small>Private profile</small>
-                  </span>
-                  <span className="profile-chip-check" aria-hidden="true" />
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="login-divider">
-            <span>or enter manually</span>
-          </div>
-
-          <form className="login-form" onSubmit={handleSubmit} noValidate>
-            <label className="field">
-              <span className="field-label">Username</span>
-              <span className="input-wrap">
-                <User size={16} className="input-icon" aria-hidden="true" />
-                <input
-                  ref={usernameRef}
-                  type="text"
-                  value={username}
-                  onChange={(event) => {
-                    setUsername(event.target.value);
-                    if (error) setError(null);
-                  }}
-                  placeholder="Your username"
-                  autoComplete="username"
-                  autoCapitalize="none"
-                  spellCheck={false}
-                  disabled={busy}
-                />
-              </span>
-            </label>
-
-            <label className="field">
-              <span className="field-label">Password</span>
-              <span className="input-wrap">
-                <Lock size={16} className="input-icon" aria-hidden="true" />
-                <input
-                  ref={passwordRef}
-                  type={showPassword ? 'text' : 'password'}
-                  value={password}
-                  onChange={(event) => {
-                    setPassword(event.target.value);
-                    if (error) setError(null);
-                  }}
-                  placeholder="Your password"
-                  autoComplete="current-password"
-                  disabled={busy}
-                />
-                <button
-                  type="button"
-                  className="input-action"
-                  onClick={() => setShowPassword((value) => !value)}
-                  aria-label={showPassword ? 'Hide password' : 'Show password'}
-                  tabIndex={-1}
-                >
-                  {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
-                </button>
-              </span>
-            </label>
-
-            {error && (
-              <div className="form-error" role="alert">
-                <AlertCircle size={15} aria-hidden="true" />
-                <span>{error}</span>
+        <section className="login-card" aria-label={cardLabel}>
+          {mode === 'landing' && (
+            <>
+              <div className="login-card-head">
+                <span className="eyebrow">Welcome</span>
+                <h2>A calmer way to run your day.</h2>
+                <p>
+                  Habits, plans, focus, training and the numbers behind them. One private workspace, free for 7 days.
+                </p>
               </div>
-            )}
-
-            <button type="submit" className="btn btn-primary btn-lg btn-block login-submit" disabled={busy}>
-              {busy ? (
-                <>
-                  <Loader2 size={17} className="spin" aria-hidden="true" />
-                  Signing in…
-                </>
-              ) : (
-                <>
-                  Sign in
+              <div className="auth-cta">
+                <button type="button" className="btn btn-primary btn-lg btn-block" onClick={() => go('signup')}>
+                  Start 7-Day Free Trial
                   <ArrowRight size={17} aria-hidden="true" />
-                </>
-              )}
-            </button>
-          </form>
+                </button>
+                <button type="button" className="btn btn-secondary btn-lg btn-block" onClick={() => go('signin')}>
+                  Sign In
+                </button>
+                <a
+                  className="btn btn-quiet btn-lg btn-block auth-waitlist"
+                  href={WAITLIST_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Join the 2027 Waitlist
+                  <ArrowUpRight size={16} aria-hidden="true" />
+                </a>
+              </div>
+              <p className="login-privacy">
+                <ShieldCheck size={14} aria-hidden="true" />
+                Free for 7 days. No card needed. Each account keeps its own private space.
+              </p>
+            </>
+          )}
 
-          <p className="login-privacy">
-            <ShieldCheck size={14} aria-hidden="true" />
-            Each profile keeps its own private space. Nothing is shared.
-          </p>
+          {mode === 'signup' && (
+            <>
+              <div className="login-card-head">
+                <span className="eyebrow">Free for 7 days</span>
+                <h2>Create your account</h2>
+                <p>Full access for 7 days, then pick a plan. No card needed to start.</p>
+              </div>
+              <form className="login-form auth-form" onSubmit={handleSubmit} noValidate>
+                <label className="field">
+                  <span className="field-label">
+                    Name <span className="field-optional">Optional</span>
+                  </span>
+                  <span className="input-wrap">
+                    <UserIcon size={16} className="input-icon" aria-hidden="true" />
+                    <input
+                      ref={nameRef}
+                      type="text"
+                      value={name}
+                      onChange={(event) => setName(event.target.value)}
+                      placeholder="What should we call you?"
+                      autoComplete="name"
+                      maxLength={50}
+                      disabled={busy}
+                    />
+                  </span>
+                </label>
+                <label className="field">
+                  <span className="field-label">Email</span>
+                  <span className="input-wrap">
+                    <Mail size={16} className="input-icon" aria-hidden="true" />
+                    <input
+                      ref={emailRef}
+                      type="email"
+                      value={email}
+                      onChange={(event) => {
+                        setEmail(event.target.value);
+                        if (error) setError(null);
+                      }}
+                      placeholder="you@example.com"
+                      autoComplete="email"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      disabled={busy}
+                    />
+                  </span>
+                </label>
+                <label className="field">
+                  <span className="field-label">Password</span>
+                  <PasswordInput
+                    value={password}
+                    onChange={(value) => {
+                      setPassword(value);
+                      if (error) setError(null);
+                    }}
+                    placeholder="At least 8 characters"
+                    autoComplete="new-password"
+                    disabled={busy}
+                  />
+                </label>
+                {error && <FormError message={error} />}
+                <button type="submit" className="btn btn-primary btn-lg btn-block login-submit" disabled={busy}>
+                  {busy ? (
+                    <>
+                      <Loader2 size={17} className="spin" aria-hidden="true" />
+                      Creating your workspace…
+                    </>
+                  ) : (
+                    <>
+                      Start 7-Day Free Trial
+                      <ArrowRight size={17} aria-hidden="true" />
+                    </>
+                  )}
+                </button>
+              </form>
+              <p className="auth-switch">
+                Already have an account?{' '}
+                <button type="button" className="link-btn" onClick={() => go('signin')}>
+                  Sign in
+                </button>
+              </p>
+              <button type="button" className="auth-back" onClick={() => go('landing')}>
+                <ArrowLeft size={13} aria-hidden="true" />
+                Back
+              </button>
+            </>
+          )}
+
+          {mode === 'signin' && (
+            <>
+              <div className="login-card-head">
+                <span className="eyebrow">Welcome back</span>
+                <h2>Sign in to Cadence</h2>
+                <p>Use your email and password.</p>
+              </div>
+              <form className="login-form auth-form" onSubmit={handleSubmit} noValidate>
+                <label className="field">
+                  <span className="field-label">Email</span>
+                  <span className="input-wrap">
+                    <Mail size={16} className="input-icon" aria-hidden="true" />
+                    <input
+                      ref={emailRef}
+                      type="email"
+                      value={email}
+                      onChange={(event) => {
+                        setEmail(event.target.value);
+                        if (error) setError(null);
+                      }}
+                      placeholder="you@example.com"
+                      autoComplete="email"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      disabled={busy}
+                    />
+                  </span>
+                </label>
+                <label className="field">
+                  <span className="field-label">Password</span>
+                  <PasswordInput
+                    value={password}
+                    onChange={(value) => {
+                      setPassword(value);
+                      if (error) setError(null);
+                    }}
+                    placeholder="Your password"
+                    autoComplete="current-password"
+                    disabled={busy}
+                  />
+                </label>
+                {error && <FormError message={error} />}
+                <button type="submit" className="btn btn-primary btn-lg btn-block login-submit" disabled={busy}>
+                  {busy ? (
+                    <>
+                      <Loader2 size={17} className="spin" aria-hidden="true" />
+                      Signing in…
+                    </>
+                  ) : (
+                    <>
+                      Sign In
+                      <ArrowRight size={17} aria-hidden="true" />
+                    </>
+                  )}
+                </button>
+              </form>
+              <p className="auth-switch">
+                New to Cadence?{' '}
+                <button type="button" className="link-btn" onClick={() => go('signup')}>
+                  Start 7-Day Free Trial
+                </button>
+              </p>
+              <p className="auth-waitlist-line">
+                Not ready yet?{' '}
+                <a href={WAITLIST_URL} target="_blank" rel="noopener noreferrer">
+                  Join the 2027 Waitlist
+                  <ArrowUpRight size={12} aria-hidden="true" />
+                </a>
+              </p>
+              <button type="button" className="auth-back" onClick={() => go('landing')}>
+                <ArrowLeft size={13} aria-hidden="true" />
+                Back
+              </button>
+            </>
+          )}
         </section>
       </div>
 

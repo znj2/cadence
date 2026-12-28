@@ -1,0 +1,426 @@
+/* ==========================================================================
+   Cadence — trial bar, pricing and the Day-8 paywall
+   ========================================================================== */
+
+/* ------------------------------ Trial bar -------------------------------- */
+
+.trial-bar {
+  position: relative;
+  z-index: 30;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--muted);
+}
+.trial-bar-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 18px;
+  flex-wrap: wrap;
+  min-height: 34px;
+  padding: 6px 32px;
+  font-size: 11.5px;
+  line-height: 1.3;
+}
+.trial-bar-left {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  min-width: 0;
+}
+.trial-bar-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.trial-bar-item svg {
+  color: var(--accent);
+}
+.trial-bar-sep {
+  width: 3px;
+  height: 3px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--faint);
+}
+.trial-bar-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin: -3px -8px -3px 0;
+  padding: 3px 8px;
+  border-radius: 7px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--accent-ink);
+  white-space: nowrap;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+.trial-bar-link:hover {
+  background: var(--accent-soft);
+}
+
+/* ------------------------------- Pricing --------------------------------- */
+
+.modal-lg {
+  max-width: 980px;
+  padding: 26px 28px 28px;
+}
+
+.pricing-plans {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+.pricing-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 40px 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+.pricing-status {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: var(--surface-2);
+}
+.pricing-status.is-highlight {
+  border-color: transparent;
+  background: var(--accent-soft);
+}
+.pricing-status-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface);
+  color: var(--accent);
+}
+.pricing-status.is-highlight .pricing-status-icon {
+  border-color: transparent;
+}
+.pricing-status-copy {
+  min-width: 0;
+  padding-top: 1px;
+}
+.pricing-status-copy strong {
+  display: block;
+  font-size: 13px;
+  font-weight: 620;
+  letter-spacing: -0.015em;
+  line-height: 1.35;
+  color: var(--ink);
+}
+.pricing-status-copy span {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+.pricing-status.is-highlight .pricing-status-copy span {
+  color: var(--accent-ink);
+}
+
+.pricing-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.pricing-section-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 10px 16px;
+  flex-wrap: wrap;
+}
+.pricing-section-head > div {
+  min-width: 0;
+}
+.pricing-section-head h3 {
+  margin-top: 5px;
+  font-size: 17px;
+  font-weight: 640;
+  letter-spacing: -0.03em;
+  line-height: 1.25;
+  color: var(--ink);
+}
+.pricing-section-head p {
+  max-width: 62ch;
+  margin-top: 4px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.spots-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 10px;
+  flex-shrink: 0;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.plan-grid {
+  display: grid;
+  gap: 12px;
+}
+.plan-grid-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.plan-grid-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.plan-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: var(--shadow-xs);
+}
+.plan-card.is-founding {
+  border-color: var(--accent);
+  background: linear-gradient(180deg, var(--accent-soft), var(--surface) 84%);
+}
+.plan-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.plan-name {
+  font-size: 12.5px;
+  font-weight: 620;
+  letter-spacing: -0.01em;
+  color: var(--ink-2);
+}
+.plan-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 21px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--surface);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 500;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+.plan-price {
+  display: flex;
+  align-items: baseline;
+  gap: 3px;
+  flex-wrap: wrap;
+}
+.plan-amount {
+  font-size: 29px;
+  font-weight: 650;
+  letter-spacing: -0.05em;
+  line-height: 1.05;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.plan-period {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--muted);
+}
+.plan-detail {
+  flex: 1;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.plan-btn {
+  height: auto;
+  min-height: 40px;
+  margin-top: 2px;
+  padding: 9px 12px;
+  font-size: 12.5px;
+  line-height: 1.25;
+  white-space: normal;
+  text-align: center;
+}
+.pricing-foot {
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--faint);
+  text-align: center;
+}
+
+/* ------------------------------- Paywall --------------------------------- */
+
+.paywall-page {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  padding: 24px clamp(16px, 4vw, 48px) 20px;
+  background: var(--bg);
+}
+.paywall-top {
+  max-width: 1000px;
+  margin-bottom: 24px;
+}
+.paywall-top-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.paywall-shell {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 18px;
+  width: 100%;
+  max-width: 1000px;
+  margin: 0 auto;
+}
+.paywall-head {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 9px;
+  overflow: hidden;
+  padding: clamp(26px, 4vw, 40px) clamp(20px, 4vw, 48px);
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  background: var(--hero-bg);
+  color: var(--hero-ink);
+  text-align: center;
+  box-shadow: var(--shadow-md);
+}
+.paywall-grid {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background-image: linear-gradient(var(--hero-line) 1px, transparent 1px),
+    linear-gradient(90deg, var(--hero-line) 1px, transparent 1px);
+  background-size: 46px 46px;
+  opacity: 0.6;
+  -webkit-mask-image: radial-gradient(ellipse at 50% 0%, #000 0%, transparent 74%);
+  mask-image: radial-gradient(ellipse at 50% 0%, #000 0%, transparent 74%);
+}
+.paywall-lock {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 42px;
+  border: 1px solid var(--hero-line);
+  border-radius: 13px;
+  background: var(--hero-chip);
+  color: var(--hero-accent);
+}
+.paywall-head .eyebrow {
+  color: var(--hero-accent);
+}
+.paywall-head h1 {
+  max-width: 34ch;
+  margin-top: 2px;
+  font-size: clamp(21px, 2.8vw, 30px);
+  font-weight: 640;
+  letter-spacing: -0.045em;
+  line-height: 1.16;
+  color: var(--hero-ink);
+  text-wrap: balance;
+}
+.paywall-head p {
+  max-width: 58ch;
+  margin-top: 4px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--hero-muted);
+}
+.paywall-card {
+  padding: clamp(16px, 2.6vw, 26px);
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+}
+.paywall-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* ------------------------------ Responsive ------------------------------- */
+
+@media (max-width: 1080px) {
+  .trial-bar-inner {
+    padding: 6px 24px;
+  }
+}
+@media (max-width: 900px) {
+  .plan-grid-2,
+  .plan-grid-3 {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 959px) {
+  .paywall-top {
+    margin-bottom: 20px;
+  }
+}
+@media (max-width: 719px) {
+  .trial-bar-inner {
+    padding: 7px 16px;
+  }
+  .modal-lg {
+    max-width: none;
+    padding: 20px 18px;
+  }
+  .paywall-page {
+    padding-top: 20px;
+  }
+  .paywall-head {
+    border-radius: 20px;
+  }
+  .paywall-card {
+    border-radius: 18px;
+  }
+  .paywall-top-actions .btn {
+    padding: 0 8px;
+  }
+}
+@media (max-width: 520px) {
+  .trial-bar-sep {
+    display: none;
+  }
+  .trial-bar-link {
+    margin-right: 0;
+  }
+  .pricing-status {
+    padding: 11px 12px;
+  }
+}

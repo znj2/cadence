@@ -10,6 +10,7 @@ import './styles/planning.css';
 import './styles/study.css';
 import './styles/fitness.css';
 import './styles/stats.css';
+import './styles/billing.css';
 import App from './App';
 
 createRoot(document.getElementById('root')!).render(

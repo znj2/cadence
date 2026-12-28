@@ -1,4 +1,4 @@
-import { KeyRound, LogOut, X } from 'lucide-react';
+import { KeyRound, LogOut, Sparkles, X } from 'lucide-react';
 import { NAV_ITEMS } from '../nav';
 import type { PageKey, User } from '../types';
 import { LogoMark } from './Logo';
@@ -11,9 +11,19 @@ interface SidebarProps {
   onClose: () => void;
   onLogout: () => void;
   onChangePassword: () => void;
+  onOpenPricing: () => void;
 }
 
-export function Sidebar({ page, user, open, onNavigate, onClose, onLogout, onChangePassword }: SidebarProps) {
+export function Sidebar({
+  page,
+  user,
+  open,
+  onNavigate,
+  onClose,
+  onLogout,
+  onChangePassword,
+  onOpenPricing,
+}: SidebarProps) {
   return (
     <>
       <div className={`drawer-scrim ${open ? 'is-open' : ''}`} onClick={onClose} aria-hidden="true" />
@@ -70,6 +80,17 @@ export function Sidebar({ page, user, open, onNavigate, onClose, onLogout, onCha
             </div>
           </div>
           <div className="account-actions">
+            <button
+              type="button"
+              className="btn btn-quiet btn-block"
+              onClick={() => {
+                onOpenPricing();
+                onClose();
+              }}
+            >
+              <Sparkles size={15} aria-hidden="true" />
+              Plans &amp; pricing
+            </button>
             <button
               type="button"
               className="btn btn-quiet btn-block"

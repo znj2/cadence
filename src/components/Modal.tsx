@@ -8,7 +8,7 @@ interface ModalProps {
   description?: string;
   onClose: () => void;
   children: ReactNode;
-  size?: 'sm' | 'md';
+  size?: 'sm' | 'md' | 'lg';
 }
 
 export function Modal({ open, title, description, onClose, children, size = 'sm' }: ModalProps) {

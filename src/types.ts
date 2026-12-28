@@ -2,9 +2,58 @@ export type PageKey = 'overview' | 'planning' | 'study' | 'fitness' | 'stats';
 export type Theme = 'light' | 'dark';
 export type PlanningCategory = 'deep' | 'study' | 'fitness' | 'personal' | 'break' | 'admin';
 
+export type AccountStatus = 'trial' | 'active_subscriber' | 'founder_lifetime';
+
 export interface User {
   id: number;
   username: string;
+  email: string;
+  accountStatus: AccountStatus;
+  plan: string | null;
+  foundingMember: boolean;
+  hasFullAccess: boolean;
+  trialStartDate: string;
+  trialDaysLeft: number;
+  foundingSpotsLeft: number;
+  foundingSpotsTotal: number;
+  stripeConfigured: boolean;
+}
+
+export interface BillingPlan {
+  id: string;
+  group: 'founding' | 'standard';
+  name: string;
+  amount: number;
+  currency: string;
+  priceLabel: string;
+  periodLabel: string;
+  detail: string;
+}
+
+export interface BillingPricing {
+  currency: string;
+  foundingOpen: boolean;
+  foundingSpotsLeft: number;
+  foundingSpotsTotal: number;
+  founding: BillingPlan[];
+  standard: BillingPlan[];
+}
+
+export interface BillingState {
+  accountStatus: AccountStatus;
+  isFounder: boolean;
+  isSubscriber: boolean;
+  foundingMember: boolean;
+  plan: string | null;
+  hasFullAccess: boolean;
+  trialStartDate: string;
+  trialDaysLeft: number;
+  paidFoundersCount: number;
+  foundingSpotsTotal: number;
+  foundingSpotsLeft: number;
+  foundingOpen: boolean;
+  stripeConfigured: boolean;
+  pricing: BillingPricing;
 }
 
 export interface Settings {

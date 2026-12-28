@@ -5,9 +5,12 @@ import { ChangePasswordModal } from './components/ChangePasswordModal';
 import { CompanionWidget } from './components/CompanionWidget';
 import { LogoMark } from './components/Logo';
 import { MobileNav } from './components/MobileNav';
+import { PaywallScreen } from './components/PaywallScreen';
+import { PricingScreen } from './components/PricingScreen';
 import { Sidebar } from './components/Sidebar';
 import { ToastProvider, useToast } from './components/Toast';
 import { Topbar } from './components/Topbar';
+import { TrialBar } from './components/TrialBar';
 import { todayKey } from './lib/date';
 import { FitnessPage } from './pages/FitnessPage';
 import { LoginPage } from './pages/LoginPage';
@@ -95,6 +98,7 @@ function AppContent() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [companionOpen, setCompanionOpen] = useState(false);
   const [passwordOpen, setPasswordOpen] = useState(false);
+  const [pricingOpen, setPricingOpen] = useState(false);
   const [rewardPulse, setRewardPulse] = useState(0);
 
   const selectedDateRef = useRef(selectedDate);
@@ -133,9 +137,19 @@ function AppContent() {
     };
   }, []);
 
+  const refreshUser = useCallback(async (): Promise<User | null> => {
+    try {
+      const response = await api<{ user: User }>('/api/auth/me');
+      setUser(response.user);
+      return response.user;
+    } catch {
+      return null;
+    }
+  }, []);
+
   // Load the selected day. Every record comes from the signed-in user's space.
   useEffect(() => {
-    if (!user) {
+    if (!user || !user.hasFullAccess) {
       setDay(null);
       setDayError(null);
       setDayLoading(false);
@@ -184,11 +198,23 @@ function AppContent() {
       setDrawerOpen(false);
       setCompanionOpen(false);
       setPasswordOpen(false);
+      setPricingOpen(false);
       notify('Your session expired. Please sign in again.', 'error');
     };
     window.addEventListener('cadence:unauthorized', onUnauthorized);
     return () => window.removeEventListener('cadence:unauthorized', onUnauthorized);
   }, [notify]);
+
+  // A 402 from any data call means the trial ended. Refresh the profile to show the paywall.
+  useEffect(() => {
+    const onPaywall = () => {
+      if (!userRef.current) return;
+      setPricingOpen(false);
+      void refreshUser();
+    };
+    window.addEventListener('cadence:paywall', onPaywall);
+    return () => window.removeEventListener('cadence:paywall', onPaywall);
+  }, [refreshUser]);
 
   // Award the companion bonus once per day when habits, water and reading are all met.
   useEffect(() => {
@@ -249,6 +275,7 @@ function AppContent() {
     setDrawerOpen(false);
     setCompanionOpen(false);
     setPasswordOpen(false);
+    setPricingOpen(false);
     setRewardPulse(0);
     setUser(nextUser);
   }, []);
@@ -268,6 +295,7 @@ function AppContent() {
     setDrawerOpen(false);
     setCompanionOpen(false);
     setPasswordOpen(false);
+    setPricingOpen(false);
   }, []);
 
   const handleNavigate = useCallback((nextPage: PageKey) => {
@@ -282,6 +310,17 @@ function AppContent() {
     return <LoginPage theme={theme} onToggleTheme={toggleTheme} onLogin={handleLogin} />;
   }
 
+  if (!user.hasFullAccess) {
+    return (
+      <PaywallScreen
+        theme={theme}
+        onToggleTheme={toggleTheme}
+        onLogout={() => void handleLogout()}
+        onRefreshUser={refreshUser}
+      />
+    );
+  }
+
   const dayReady = day !== null && day.date === selectedDate;
 
   return (
@@ -294,9 +333,11 @@ function AppContent() {
         onClose={() => setDrawerOpen(false)}
         onLogout={() => void handleLogout()}
         onChangePassword={() => setPasswordOpen(true)}
+        onOpenPricing={() => setPricingOpen(true)}
       />
 
       <div className="main">
+        <TrialBar user={user} onOpenPricing={() => setPricingOpen(true)} />
         <Topbar
           page={page}
           date={selectedDate}
@@ -347,7 +388,15 @@ function AppContent() {
 
       <MobileNav page={page} onNavigate={handleNavigate} />
 
-      <ChangePasswordModal open={passwordOpen} username={user.username} onClose={() => setPasswordOpen(false)} />
+      <ChangePasswordModal open={passwordOpen} email={user.email} onClose={() => setPasswordOpen(false)} />
+      <PricingScreen
+        open={pricingOpen}
+        onClose={() => {
+          setPricingOpen(false);
+          // Founding spots and trial days can change while the plans are open.
+          void refreshUser();
+        }}
+      />
 
       {dayReady && day && (
         <CompanionWidget

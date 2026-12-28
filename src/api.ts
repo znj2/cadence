@@ -45,6 +45,9 @@ export async function api<T>(path: string, options: ApiOptions = {}): Promise<T>
     if (response.status === 401 && !path.startsWith('/api/auth/')) {
       window.dispatchEvent(new CustomEvent('cadence:unauthorized'));
     }
+    if (response.status === 402 && payload && typeof payload === 'object' && 'paywall' in payload) {
+      window.dispatchEvent(new CustomEvent('cadence:paywall'));
+    }
     throw new ApiError(message, response.status);
   }
 
@@ -54,4 +57,8 @@ export async function api<T>(path: string, options: ApiOptions = {}): Promise<T>
 export function errorMessage(error: unknown): string {
   if (error instanceof Error && error.message) return error.message;
   return 'Something went wrong. Please try again.';
+}
+
+export function isPaywallError(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 402;
 }
