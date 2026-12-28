@@ -40,6 +40,7 @@ import {
   publicUser,
 } from './billing.js';
 import { WAITLIST_URL, sendWaitlistBlocked, waitlistModeEnabled } from './access.js';
+import { isDemoEmail, seedDemoWorkspace } from './demo.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -450,6 +451,17 @@ app.post('/api/billing/checkout', async (req, res, next) => {
   } catch (error) {
     return next(error);
   }
+});
+
+// Rebuild the internal demo showcase with fresh sample data around today's date.
+// Only the demo account can call this.
+app.post('/api/demo/reset', (req, res) => {
+  if (!isDemoEmail(req.account.email)) {
+    throw new HttpError(403, 'Only the Cadence demo account can refresh the demo data.');
+  }
+  const today = todayKey();
+  transaction(() => seedDemoWorkspace(db, req.user.id, today));
+  res.json({ ok: true, day: buildDay(req.user.id, today) });
 });
 
 app.get('/api/day/:date', (req, res) => {

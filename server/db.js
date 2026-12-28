@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
+import { DEMO_ACCOUNT, hasDemoData, seedDemoWorkspace } from './demo.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const dataDir = process.env.DATA_DIR || join(__dirname, '..', 'data');
@@ -328,15 +329,17 @@ export function verifyPassword(password, stored) {
   }
 }
 
-// Founder Lifetime Free accounts. These two emails always keep full access, forever.
+// Founder Lifetime Free accounts. These emails always keep full access, forever.
 // The original znj / snj profiles become Zoya / Sehar, and each is linked to its email.
 // The user id stays the same, so every habit, log, block and companion unlock stays
 // with the same person. Existing passwords are never reset by this migration.
+// The internal demo account (server/demo.js) is not an owner account, but it keeps the
+// same lifetime access so screenshots, reels and carousels can be made from it.
 const FOUNDER_ACCOUNTS = [
   { legacy: 'znj', username: 'Zoya', email: 'zoyanjain@gmail.com' },
   { legacy: 'snj', username: 'Sehar', email: 'seharnjain@gmail.com' },
 ];
-export const FOUNDER_EMAILS = FOUNDER_ACCOUNTS.map((account) => account.email);
+export const FOUNDER_EMAILS = [...FOUNDER_ACCOUNTS.map((account) => account.email), DEMO_ACCOUNT.email];
 
 // Seed only the founder accounts. No tasks, habits, workouts, blocks or logs are seeded,
 // so every new sign-up starts with a completely blank workspace.
@@ -391,6 +394,50 @@ try {
     ).run(account.email, user.id);
     ensureSettings.run(user.id, bootNow);
     ensureCompanion.run(user.id, bootNow);
+  }
+
+  // Internal demo account: one profile named Maya, reachable only with its own password.
+  // It never takes a Founding 20 spot, and its sample workspace is seeded once, when empty.
+  // An existing account that happens to use the demo email is never taken over: the demo
+  // account is adopted only when that row already holds the demo password hash. Otherwise
+  // the email also stops counting as a lifetime account.
+  const findDemoRow = db.prepare('SELECT id, password_hash FROM users WHERE email = ?');
+  let demoUser = findDemoRow.get(DEMO_ACCOUNT.email);
+  let demoBlocked = false;
+  if (demoUser && demoUser.password_hash !== DEMO_ACCOUNT.passwordHash) {
+    console.warn('Demo account skipped: another account already uses the demo email.');
+    demoBlocked = true;
+    FOUNDER_EMAILS.splice(FOUNDER_EMAILS.indexOf(DEMO_ACCOUNT.email), 1);
+  }
+  if (!demoBlocked && !demoUser) {
+    const taken = db.prepare('SELECT 1 AS found FROM users WHERE lower(username) = lower(?)');
+    let handle = DEMO_ACCOUNT.username;
+    for (let n = 1; taken.get(handle); n += 1) {
+      handle = n === 1 ? `${DEMO_ACCOUNT.username} Demo` : `${DEMO_ACCOUNT.username} Demo ${n}`;
+    }
+    insertUser.run(
+      handle,
+      DEMO_ACCOUNT.passwordHash,
+      bootNow,
+      DEMO_ACCOUNT.email,
+      DEMO_ACCOUNT.username,
+      bootToday,
+      'founder_lifetime'
+    );
+    demoUser = findDemoRow.get(DEMO_ACCOUNT.email);
+  }
+  if (!demoBlocked && demoUser) {
+    db.prepare(
+      `UPDATE users
+       SET display_name = ?,
+           trial_start_date = COALESCE(trial_start_date, substr(created_at, 1, 10)),
+           account_status = 'founder_lifetime',
+           founding_member = 0
+       WHERE id = ?`
+    ).run(DEMO_ACCOUNT.username, demoUser.id);
+    ensureSettings.run(demoUser.id, bootNow);
+    ensureCompanion.run(demoUser.id, bootNow);
+    if (!hasDemoData(db, demoUser.id)) seedDemoWorkspace(db, demoUser.id, bootToday);
   }
 
   // Backfill profile and trial fields for any other account made before this change.
