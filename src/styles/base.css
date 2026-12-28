@@ -1818,7 +1818,7 @@ input[type='number']::-webkit-outer-spin-button {
   background: var(--surface-2);
   font-size: 11.5px;
   line-height: 1.5;
-  color: var(--muted);
+  color: var(--ink-2);
   text-align: left;
 }
 .auth-founder-note svg {
@@ -1828,7 +1828,7 @@ input[type='number']::-webkit-outer-spin-button {
 }
 .auth-founder-note strong {
   font-weight: 600;
-  color: var(--ink-2);
+  color: var(--ink);
   overflow-wrap: anywhere;
 }
 .auth-back {

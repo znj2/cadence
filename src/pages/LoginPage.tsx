@@ -152,7 +152,7 @@ export function LoginPage({ theme, config, onToggleTheme, onLogin }: LoginPagePr
     );
   }
 
-  const cardLabel = mode === 'signup' ? 'Create your account' : 'Sign in';
+  const cardLabel = mode === 'signup' ? 'Create your account' : waitlistMode ? 'Owner login' : 'Sign in';
 
   return (
     <div className="login-page">
@@ -300,11 +300,11 @@ export function LoginPage({ theme, config, onToggleTheme, onLogin }: LoginPagePr
           {mode === 'signin' && (
             <>
               <div className="login-card-head">
-                <span className="eyebrow">{waitlistMode ? 'Founder login' : 'Welcome back'}</span>
+                <span className="eyebrow">{waitlistMode ? 'Owner login' : 'Welcome back'}</span>
                 <h2>Sign in to Cadence</h2>
                 <p>
                   {waitlistMode
-                    ? 'Pre-launch waitlist mode is on. Founder accounts can sign in below.'
+                    ? 'Pre-launch waitlist mode is on. Only the Cadence owners can sign in before launch.'
                     : 'Use your email and password.'}
                 </p>
               </div>
@@ -363,11 +363,12 @@ export function LoginPage({ theme, config, onToggleTheme, onLogin }: LoginPagePr
                   <p className="auth-founder-note">
                     <ShieldCheck size={14} aria-hidden="true" />
                     <span>
-                      Founder access: <strong>zoyanjain@gmail.com</strong> and <strong>seharnjain@gmail.com</strong>.
+                      <strong>Founder Login is the owner login.</strong> It is not for waitlist members or the first 20
+                      Founding Members.
                     </span>
                   </p>
                   <p className="auth-waitlist-line">
-                    Not a founder yet?{' '}
+                    Not the owner?{' '}
                     <a href={waitlistUrl} target="_blank" rel="noopener noreferrer">
                       Join the 2027 Waitlist
                       <ArrowUpRight size={12} aria-hidden="true" />

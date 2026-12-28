@@ -79,6 +79,7 @@ export function LandingPage({ config, onSignIn, onSignUp }: LandingPageProps) {
   const standardPlans = pricing.standard.length > 0 ? pricing.standard : FALLBACK_PRICING.standard;
   const foundingOpen = pricing.foundingOpen;
   const loginLabel = waitlistMode ? 'Founder Login' : 'Sign In';
+  const loginHint = waitlistMode ? 'Owner login for Cadence' : undefined;
   const heroCtaLabel = waitlistMode ? 'Join the 2027 Waitlist' : 'Start 7-Day Free Trial';
   const year = new Date().getFullYear();
   const cta = { waitlistMode, waitlistUrl, onSignUp };
@@ -97,7 +98,12 @@ export function LandingPage({ config, onSignIn, onSignUp }: LandingPageProps) {
             <a href="#pricing">Pricing</a>
           </nav>
           <div className="lp-nav-actions">
-            <button type="button" className="lp-nav-login" onClick={onSignIn}>
+            <button
+              type="button"
+              className="lp-nav-login"
+              onClick={onSignIn}
+              title={loginHint}
+            >
               {loginLabel}
             </button>
             <Cta
@@ -337,7 +343,7 @@ export function LandingPage({ config, onSignIn, onSignUp }: LandingPageProps) {
           <nav className="lp-footer-links" aria-label="Footer">
             <a href="#features">Features</a>
             <a href="#pricing">Pricing</a>
-            <button type="button" onClick={onSignIn}>
+            <button type="button" onClick={onSignIn} title={loginHint}>
               {loginLabel}
             </button>
             {waitlistMode ? (
