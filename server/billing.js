@@ -27,10 +27,10 @@ const PLAN_DEFS = [
     id: 'founding_annual',
     group: 'founding',
     name: 'Founding Annual',
-    amount: 2999,
-    priceLabel: '£29.99',
+    amount: 2499,
+    priceLabel: '£24.99',
     periodLabel: '/year',
-    detail: 'Billed yearly. Locked for life. Save 37%.',
+    detail: 'Billed yearly. Locked for life. Save 48%.',
     interval: 'year',
     intervalCount: 1,
     stripePriceEnv: 'STRIPE_PRICE_FOUNDING_ANNUAL',
@@ -158,22 +158,37 @@ export function getBillingSnapshot(row) {
   };
 }
 
+// Public price list. The in-app plans hide founding prices once all 20 spots are filled.
+// The landing page keeps the founding card so it can show the sold-out state.
+function publicPricing(paidFoundersCount, { keepFoundingWhenClosed = false } = {}) {
+  const foundingSpotsLeft = Math.max(0, FOUNDING_SPOTS_TOTAL - paidFoundersCount);
+  const foundingOpen = foundingSpotsLeft > 0;
+  return {
+    currency: 'GBP',
+    foundingOpen,
+    foundingSpotsLeft,
+    foundingSpotsTotal: FOUNDING_SPOTS_TOTAL,
+    founding:
+      foundingOpen || keepFoundingWhenClosed
+        ? PLAN_DEFS.filter((plan) => plan.group === 'founding').map(toPublicPlan)
+        : [],
+    standard: PLAN_DEFS.filter((plan) => plan.group === 'standard').map(toPublicPlan),
+  };
+}
+
 // Billing state plus the current price list. Founding prices show only while spots remain.
 export function getBillingState(row) {
   const snapshot = getBillingSnapshot(row);
   return {
     ...snapshot,
-    pricing: {
-      currency: 'GBP',
-      foundingOpen: snapshot.foundingOpen,
-      foundingSpotsLeft: snapshot.foundingSpotsLeft,
-      foundingSpotsTotal: snapshot.foundingSpotsTotal,
-      founding: snapshot.foundingOpen
-        ? PLAN_DEFS.filter((plan) => plan.group === 'founding').map(toPublicPlan)
-        : [],
-      standard: PLAN_DEFS.filter((plan) => plan.group === 'standard').map(toPublicPlan),
-    },
+    pricing: publicPricing(snapshot.paidFoundersCount),
   };
+}
+
+// Price list for the public landing page. Keeps the founding card so the page can
+// show its sold-out state once all 20 spots are filled.
+export function getPublicPricing() {
+  return publicPricing(getPaidFoundersCount(), { keepFoundingWhenClosed: true });
 }
 
 // The user object the client sees. `username` stays the display name for the existing UI.

@@ -18,7 +18,7 @@ import { OverviewPage } from './pages/OverviewPage';
 import { PlanningPage } from './pages/PlanningPage';
 import { StatsPage } from './pages/StatsPage';
 import { StudyPage } from './pages/StudyPage';
-import type { DayBundle, DayResponse, PageKey, Theme, User } from './types';
+import type { DayBundle, DayResponse, PageKey, PublicConfig, Theme, User } from './types';
 
 function initialTheme(): Theme {
   try {
@@ -88,6 +88,7 @@ function AppContent() {
 
   const [booting, setBooting] = useState(true);
   const [user, setUser] = useState<User | null>(null);
+  const [config, setConfig] = useState<PublicConfig | null>(null);
   const [selectedDate, setSelectedDate] = useState<string>(() => todayKey());
   const [day, setDay] = useState<DayBundle | null>(null);
   const [dayLoading, setDayLoading] = useState(false);
@@ -119,23 +120,32 @@ function AppContent() {
     if (meta) meta.setAttribute('content', theme === 'dark' ? '#0D0D0C' : '#F5F5F2');
   }, [theme]);
 
-  // Restore an existing session on load.
+  const loadConfig = useCallback(async () => {
+    try {
+      const response = await api<{ config: PublicConfig }>('/api/public/config');
+      setConfig(response.config);
+    } catch {
+      // Keep the last known config. The landing page defaults to waitlist mode.
+    }
+  }, []);
+
+  // Restore an existing session and load the public landing config on boot.
   useEffect(() => {
     let cancelled = false;
-    api<{ user: User }>('/api/auth/me')
+    const restoreSession = api<{ user: User }>('/api/auth/me')
       .then((response) => {
         if (!cancelled) setUser(response.user);
       })
       .catch(() => {
-        // No active session: show the login screen.
-      })
-      .finally(() => {
-        if (!cancelled) setBooting(false);
+        // No active session: show the landing page.
       });
+    void Promise.allSettled([restoreSession, loadConfig()]).then(() => {
+      if (!cancelled) setBooting(false);
+    });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [loadConfig]);
 
   const refreshUser = useCallback(async (): Promise<User | null> => {
     try {
@@ -296,7 +306,9 @@ function AppContent() {
     setCompanionOpen(false);
     setPasswordOpen(false);
     setPricingOpen(false);
-  }, []);
+    // Pick up the latest waitlist mode, founding spots and prices for the landing page.
+    void loadConfig();
+  }, [loadConfig]);
 
   const handleNavigate = useCallback((nextPage: PageKey) => {
     setPage(nextPage);
@@ -307,7 +319,7 @@ function AppContent() {
   if (booting) return <BootScreen />;
 
   if (!user) {
-    return <LoginPage theme={theme} onToggleTheme={toggleTheme} onLogin={handleLogin} />;
+    return <LoginPage theme={theme} config={config} onToggleTheme={toggleTheme} onLogin={handleLogin} />;
   }
 
   if (!user.hasFullAccess) {

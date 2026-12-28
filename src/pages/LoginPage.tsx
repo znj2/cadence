@@ -13,19 +13,21 @@ import {
   User as UserIcon,
 } from 'lucide-react';
 import { api, errorMessage } from '../api';
-import type { Theme, User as UserType } from '../types';
+import type { PublicConfig, Theme, User as UserType } from '../types';
 import { LogoMark } from '../components/Logo';
 import { ThemeToggle } from '../components/ThemeToggle';
+import { WAITLIST_URL } from '../lib/landing';
+import { LandingPage } from './LandingPage';
 
 interface LoginPageProps {
   theme: Theme;
+  config: PublicConfig | null;
   onToggleTheme: () => void;
   onLogin: (user: UserType) => void;
 }
 
 type AuthMode = 'landing' | 'signin' | 'signup';
 
-const WAITLIST_URL = 'https://tally.so/r/jex1vE';
 const EMAIL_HINT = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 function FormError({ message }: { message: string }) {
@@ -79,7 +81,7 @@ function PasswordInput({
   );
 }
 
-export function LoginPage({ theme, onToggleTheme, onLogin }: LoginPageProps) {
+export function LoginPage({ theme, config, onToggleTheme, onLogin }: LoginPageProps) {
   const [mode, setMode] = useState<AuthMode>('landing');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -88,6 +90,9 @@ export function LoginPage({ theme, onToggleTheme, onLogin }: LoginPageProps) {
   const [busy, setBusy] = useState(false);
   const nameRef = useRef<HTMLInputElement>(null);
   const emailRef = useRef<HTMLInputElement>(null);
+
+  const waitlistMode = config ? config.waitlistMode : true;
+  const waitlistUrl = config?.waitlistUrl || WAITLIST_URL;
 
   useEffect(() => {
     if (mode === 'signup') nameRef.current?.focus();
@@ -137,7 +142,17 @@ export function LoginPage({ theme, onToggleTheme, onLogin }: LoginPageProps) {
     }
   }
 
-  const cardLabel = mode === 'landing' ? 'Welcome to Cadence' : mode === 'signup' ? 'Create your account' : 'Sign in';
+  if (mode === 'landing') {
+    return (
+      <LandingPage
+        config={config}
+        onSignIn={() => go('signin')}
+        onSignUp={() => go('signup')}
+      />
+    );
+  }
+
+  const cardLabel = mode === 'signup' ? 'Create your account' : 'Sign in';
 
   return (
     <div className="login-page">
@@ -195,40 +210,6 @@ export function LoginPage({ theme, onToggleTheme, onLogin }: LoginPageProps) {
         </section>
 
         <section className="login-card" aria-label={cardLabel}>
-          {mode === 'landing' && (
-            <>
-              <div className="login-card-head">
-                <span className="eyebrow">Welcome</span>
-                <h2>A calmer way to run your day.</h2>
-                <p>
-                  Habits, plans, focus, training and the numbers behind them. One private workspace, free for 7 days.
-                </p>
-              </div>
-              <div className="auth-cta">
-                <button type="button" className="btn btn-primary btn-lg btn-block" onClick={() => go('signup')}>
-                  Start 7-Day Free Trial
-                  <ArrowRight size={17} aria-hidden="true" />
-                </button>
-                <button type="button" className="btn btn-secondary btn-lg btn-block" onClick={() => go('signin')}>
-                  Sign In
-                </button>
-                <a
-                  className="btn btn-quiet btn-lg btn-block auth-waitlist"
-                  href={WAITLIST_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  Join the 2027 Waitlist
-                  <ArrowUpRight size={16} aria-hidden="true" />
-                </a>
-              </div>
-              <p className="login-privacy">
-                <ShieldCheck size={14} aria-hidden="true" />
-                Free for 7 days. No card needed. Each account keeps its own private space.
-              </p>
-            </>
-          )}
-
           {mode === 'signup' && (
             <>
               <div className="login-card-head">
@@ -319,9 +300,13 @@ export function LoginPage({ theme, onToggleTheme, onLogin }: LoginPageProps) {
           {mode === 'signin' && (
             <>
               <div className="login-card-head">
-                <span className="eyebrow">Welcome back</span>
+                <span className="eyebrow">{waitlistMode ? 'Founder login' : 'Welcome back'}</span>
                 <h2>Sign in to Cadence</h2>
-                <p>Use your email and password.</p>
+                <p>
+                  {waitlistMode
+                    ? 'Pre-launch waitlist mode is on. Founder accounts can sign in below.'
+                    : 'Use your email and password.'}
+                </p>
               </div>
               <form className="login-form auth-form" onSubmit={handleSubmit} noValidate>
                 <label className="field">
@@ -372,19 +357,40 @@ export function LoginPage({ theme, onToggleTheme, onLogin }: LoginPageProps) {
                   )}
                 </button>
               </form>
-              <p className="auth-switch">
-                New to Cadence?{' '}
-                <button type="button" className="link-btn" onClick={() => go('signup')}>
-                  Start 7-Day Free Trial
-                </button>
-              </p>
-              <p className="auth-waitlist-line">
-                Not ready yet?{' '}
-                <a href={WAITLIST_URL} target="_blank" rel="noopener noreferrer">
-                  Join the 2027 Waitlist
-                  <ArrowUpRight size={12} aria-hidden="true" />
-                </a>
-              </p>
+
+              {waitlistMode ? (
+                <>
+                  <p className="auth-founder-note">
+                    <ShieldCheck size={14} aria-hidden="true" />
+                    <span>
+                      Founder access: <strong>zoyanjain@gmail.com</strong> and <strong>seharnjain@gmail.com</strong>.
+                    </span>
+                  </p>
+                  <p className="auth-waitlist-line">
+                    Not a founder yet?{' '}
+                    <a href={waitlistUrl} target="_blank" rel="noopener noreferrer">
+                      Join the 2027 Waitlist
+                      <ArrowUpRight size={12} aria-hidden="true" />
+                    </a>
+                  </p>
+                </>
+              ) : (
+                <>
+                  <p className="auth-switch">
+                    New to Cadence?{' '}
+                    <button type="button" className="link-btn" onClick={() => go('signup')}>
+                      Start 7-Day Free Trial
+                    </button>
+                  </p>
+                  <p className="auth-waitlist-line">
+                    Not ready yet?{' '}
+                    <a href={waitlistUrl} target="_blank" rel="noopener noreferrer">
+                      Join the 2027 Waitlist
+                      <ArrowUpRight size={12} aria-hidden="true" />
+                    </a>
+                  </p>
+                </>
+              )}
               <button type="button" className="auth-back" onClick={() => go('landing')}>
                 <ArrowLeft size={13} aria-hidden="true" />
                 Back

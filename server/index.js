@@ -34,10 +34,12 @@ import {
   getBillingSnapshot,
   getBillingState,
   getPlan,
+  getPublicPricing,
   isFounderEmail,
   normalizeEmail,
   publicUser,
 } from './billing.js';
+import { WAITLIST_URL, sendWaitlistBlocked, waitlistModeEnabled } from './access.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -268,7 +270,22 @@ app.get('/api/health', (_req, res) => {
   res.json({ ok: true });
 });
 
+// Landing page data: waitlist mode, prices and founding spots. Always read fresh so a
+// restart with WAITLIST_MODE=false switches the homepage straight to live sign-up.
+app.get('/api/public/config', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({
+    config: {
+      waitlistMode: waitlistModeEnabled(),
+      waitlistUrl: WAITLIST_URL,
+      pricing: getPublicPricing(),
+    },
+  });
+});
+
 app.post('/api/auth/signup', authRateLimit, (req, res) => {
+  // Pre-launch gate. While Waitlist Mode is ON, nobody can create an account here.
+  if (waitlistModeEnabled()) return sendWaitlistBlocked(res);
   const body = req.body || {};
   const email = normalizeEmail(body.email);
   if (!email || email.length > 254 || !EMAIL_PATTERN.test(email)) {
@@ -303,7 +320,7 @@ app.post('/api/auth/signup', authRateLimit, (req, res) => {
   });
   issueSession(req, res, userId);
   const row = db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
-  res.status(201).json({ user: publicUser(row) });
+  return res.status(201).json({ user: publicUser(row) });
 });
 
 app.post('/api/auth/login', authRateLimit, (req, res) => {
@@ -315,13 +332,15 @@ app.post('/api/auth/login', authRateLimit, (req, res) => {
   if (!user || !verifyPassword(password, user.password_hash)) {
     throw new HttpError(401, 'Incorrect email or password.');
   }
+  // While Waitlist Mode is ON only founder accounts can sign in. Everyone else waits for launch.
+  if (!isFounderEmail(email) && waitlistModeEnabled()) return sendWaitlistBlocked(res);
   // Founder emails always keep Founder Lifetime Free access.
   if (isFounderEmail(email) && (user.account_status !== 'founder_lifetime' || Number(user.founding_member) === 1)) {
     db.prepare("UPDATE users SET account_status = 'founder_lifetime', founding_member = 0 WHERE id = ?").run(user.id);
     user = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id);
   }
   issueSession(req, res, user.id);
-  res.json({ user: publicUser(user) });
+  return res.json({ user: publicUser(user) });
 });
 
 app.post('/api/auth/logout', (req, res) => {

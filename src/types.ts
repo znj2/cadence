@@ -56,6 +56,12 @@ export interface BillingState {
   pricing: BillingPricing;
 }
 
+export interface PublicConfig {
+  waitlistMode: boolean;
+  waitlistUrl: string;
+  pricing: BillingPricing;
+}
+
 export interface Settings {
   waterUnit: 'glasses' | 'ml' | null;
   waterGoal: number | null;
