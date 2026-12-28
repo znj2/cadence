@@ -14,16 +14,17 @@ Screens show the Cadence demo workspace ("Maya") with sample data. The top-right
 
 ## Caption (copy and paste)
 
-Your day is not short. It is leaking.
+8 goals. 1 score. Zero guesswork.
 
-A to-do list you have stopped reading. A timer in another tab. A gym log you forgot to update. Nothing tells you whether the week actually went well. 🌿
+One honest number for your whole day: habits, focus, training, food, water, sleep, screen time and reading. 🌿
+
+Because your day is not short. It is leaking. A to-do list you have stopped reading. A timer in another tab. A gym log you forgot to update. Nothing tells you whether the week actually went well.
 
 Cadence is a quieter operating system for a well-lived day — one calm place for:
 
-• Your daily score: habits, water, reading, sleep, screen time and training in one honest number
 • Timeblocks and a weekly timetable, so your priorities get the best hours
 • A focus timer with subjects, calm backgrounds and a study log
-• Workout splits, meals and nutrition that add up
+• Workout splits, meals, nutrition and a daily score that keeps you honest
 • A 16-week consistency heatmap, trends and a Weekly Wrap you can share
 • Mochi, a small companion who grows with every good day
 
@@ -43,13 +44,13 @@ Join the 2027 waitlist — link in bio. One short form. No payment details. ✨
 
 ## Alternate short caption (for Reels, Stories or a tight feed)
 
-Your day is not short. It is leaking. One app for habits, timeblocks, deep focus, training and the numbers behind them — built around your rhythm. The 2027 waitlist is open: the first 20 members who subscribe after their 7-day trial lock £3.99/month or £29.99/year for life. Link in bio. 🌿
+8 goals. 1 score. Zero guesswork. One app for habits, timeblocks, deep focus, training and the numbers behind them — built around your rhythm. The 2027 waitlist is open: the first 20 members who subscribe after their 7-day trial lock £3.99/month or £29.99/year for life. Link in bio. 🌿
 
 ---
 
 ## Alt text (add in Instagram → Advanced settings → Write alt text)
 
-1. Dark title card with the Cadence app icon and the headline "Make space for a well-lived day." Above it: "Private Beta · Launching 2027". Below: a cream button, "Join the 2027 waitlist", and feature chips: Daily score, Timeblocks, Focus timer, Training & food, Weekly stats.
+1. Dark title card with the Cadence app icon, a "2027 waitlist · open" badge, and the headline "8 goals. 1 score. Zero guesswork." A large sage progress ring fills the centre with "99%" and "Today's score" inside it. Below: "Habits, focus, training, food, water, sleep, screen time and reading — one score for a well-lived day", a cream button "Join the 2027 waitlist", and "Swipe to see the app".
 2. Slide titled "Your day is not short. It is leaking." Five tilted dark app-style cards: To-do list (14 open tasks, untouched since Tuesday), Focus timer (23:41 left, in another tab), Gym log (Skipped legs, probably fine), Habit tracker (3 days on, then 9 days off), Notes app (17 half-plans, no idea which is current). Bottom line: "Five tabs. No single picture of the day."
 3. Slide titled "One calm place for the whole day." A framed Cadence Overview screen: "Good morning, Maya", a 99% daily master progress score, goal tiles for habits, water, reading, sleep, screen time, study, workout and nutrition, and a strip of timeblocks.
 4. Slide titled "Plan the day, not just the list." A framed Cadence Planning screen: a weekly timetable filled with colour-coded deep work, study, fitness, personal, break and admin blocks.

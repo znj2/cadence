@@ -132,30 +132,37 @@ const pill = (label, { pad = '11px 18px', size = 20 } = {}) =>
 
 /* ------------------------------- Slide 1 ------------------------------- */
 const s1 = [
-  glow({ x: 90, y: 30, w: 900, h: 880 }),
+  glow({ x: 140, y: 300, w: 800, h: 800 }),
   ring({ x: 640, y: -190, w: 700, h: 700 }),
-  ring({ x: -230, y: 910, w: 560, h: 560 }),
-  box({ x: 618, y: 92, w: 44, h: 44, bg: sageGlow, radius: 9999 }),
-  box({ x: 632, y: 106, w: 16, h: 16, bg: C.sage, radius: 9999 }),
+  ring({ x: -250, y: 940, w: 540, h: 540 }),
   gridLines(),
   brand({ y: 62, logo: 52, size: 31, ls: -0.9, osPad: '5px 10px', osSize: 14, osRadius: 9 }),
   `<div class="abs" style="left:740px;top:66px;display:flex;align-items:center;gap:10px;padding:11px 18px;border-radius:999px;background:${chipFill};border:1px solid ${chipLine};">
     <span style="display:block;width:8px;height:8px;border-radius:50%;background:${C.sage};flex:none;"></span>
     <span class="mono" style="font-size:15px;font-weight:500;letter-spacing:1.8px;color:${C.cream2};line-height:1.2;white-space:nowrap;">2027 WAITLIST · OPEN</span>
   </div>`,
-  eyebrow({ y: 296, label: 'PRIVATE BETA · LAUNCHING 2027', color: C.sage }),
-  text({ x: 72, y: 342, w: 936, t: 'Make space for a', size: 118, weight: 700, lh: 0.96, ls: -6.4, color: C.cream }),
-  text({ x: 72, y: 455, w: 936, t: 'well-lived day.', size: 118, weight: 700, lh: 0.96, ls: -6.4, color: C.sage }),
-  text({ x: 72, y: 612, w: 760, t: 'Habits, timeblocks, deep focus, training and the numbers behind them — one quiet place, built around your rhythm.', size: 29, lh: 1.45, ls: -0.2, color: C.muted }),
-  `<div class="abs" style="left:72px;top:790px;width:936px;display:flex;gap:10px;">
-    ${pill('Daily score')}${pill('Timeblocks')}${pill('Focus timer')}${pill('Training & food')}${pill('Weekly stats')}
+  `<div class="abs" style="left:72px;top:176px;width:936px;display:flex;align-items:center;justify-content:center;gap:14px;">
+    <span style="display:block;width:34px;height:2px;border-radius:1px;background:${C.sage};flex:none;"></span>
+    <span class="mono" style="font-size:17px;font-weight:500;letter-spacing:2.6px;color:${C.sage};line-height:1.25;">ONE HONEST SCORE</span>
   </div>`,
-  `<div class="abs" style="left:72px;top:960px;display:flex;align-items:center;gap:12px;padding:22px 36px;border-radius:999px;background:${C.cream};box-shadow:0 20px 48px -12px ${shadowDeep};">
-    <span style="font-size:29px;font-weight:600;letter-spacing:-0.4px;line-height:1.2;color:${C.onCream};white-space:nowrap;">Join the 2027 waitlist</span>${ICON.arrowRight(28, C.onCream)}
+  text({ x: 72, y: 220, w: 936, t: '8 goals. 1 score.', size: 116, weight: 700, lh: 0.95, ls: -6.2, color: C.cream, align: 'center' }),
+  text({ x: 72, y: 330, w: 936, t: 'Zero guesswork.', size: 116, weight: 700, lh: 0.95, ls: -6.2, color: C.sage, align: 'center' }),
+  `<svg class="abs" style="left:320px;top:476px;" width="440" height="440" viewBox="0 0 440 440" aria-hidden="true">
+    <circle cx="220" cy="220" r="188" fill="${C.stone}"></circle>
+    <circle cx="220" cy="220" r="204" fill="none" stroke="rgba(243,242,238,0.122)" stroke-width="32"></circle>
+    <circle cx="220" cy="220" r="204" fill="none" stroke="${C.sage}" stroke-width="32" stroke-dasharray="1268.95 12.82" transform="rotate(-90 220 220)"></circle>
+  </svg>`,
+  `<span class="abs" style="left:320px;top:588px;width:440px;text-align:center;font-size:170px;font-weight:700;letter-spacing:-7px;line-height:1;color:${C.cream};">99%</span>`,
+  `<span class="abs mono" style="left:320px;top:774px;width:440px;text-align:center;font-size:15px;font-weight:500;letter-spacing:2.8px;color:${C.sage};line-height:1.2;">TODAY'S SCORE</span>`,
+  text({ x: 72, y: 940, w: 936, t: 'Habits, focus, training, food, water, sleep, screen time and reading — one score for a well-lived day.', size: 28, lh: 1.45, ls: -0.1, color: C.muted, align: 'center' }),
+  `<div class="abs" style="left:72px;top:1046px;width:936px;display:flex;justify-content:center;">
+    <div style="display:flex;align-items:center;gap:12px;padding:22px 38px;border-radius:999px;background:${C.cream};box-shadow:0 20px 48px -12px ${shadowDeep};">
+      <span style="font-size:29px;font-weight:600;letter-spacing:-0.4px;line-height:1.2;color:${C.onCream};white-space:nowrap;">Join the 2027 waitlist</span>${ICON.arrowRight(28, C.onCream)}
+    </div>
   </div>`,
-  text({ x: 72, y: 1086, t: 'Link in bio · One short form · No payment details needed', size: 22, color: C.soft }),
-  `<div class="abs" style="left:892px;top:982px;display:flex;align-items:center;gap:8px;">
-    <span style="font-size:24px;font-weight:500;line-height:1.2;color:${C.cream2};">Swipe</span>${ICON.arrowRight(24, C.sage)}
+  text({ x: 72, y: 1146, w: 936, t: 'Link in bio · One short form · No payment details needed', size: 22, color: C.soft, align: 'center' }),
+  `<div class="abs" style="left:72px;top:1196px;width:936px;display:flex;align-items:center;justify-content:center;gap:10px;">
+    <span class="mono" style="font-size:14px;font-weight:500;letter-spacing:2.6px;color:${C.muted};line-height:1.2;">SWIPE TO SEE THE APP</span>${ICON.arrowRight(18, C.sage)}
   </div>`,
   footer(1, { left: 'CADENCE OS — MAKE SPACE FOR A WELL-LIVED DAY' }),
 ].join('');
