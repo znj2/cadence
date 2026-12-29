@@ -9,6 +9,7 @@ import {
   Dumbbell,
   Flag,
   Leaf,
+  ListChecks,
   Loader2,
   Monitor,
   Moon,
@@ -20,6 +21,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { api, errorMessage } from '../api';
+import { EveningCheckinCard } from '../components/EveningCheckin';
 import { GoalModals, type GoalEditor } from '../components/GoalModals';
 import { HabitTracker } from '../components/HabitTracker';
 import { Modal } from '../components/Modal';
@@ -48,6 +50,7 @@ interface OverviewPageProps {
 }
 
 const COMPONENT_ICONS: Record<ComponentKey, LucideIcon> = {
+  tasks: ListChecks,
   habits: Repeat2,
   water: Droplets,
   reading: BookOpen,
@@ -1002,6 +1005,8 @@ export function OverviewPage({ day, username, selectedDate, onDayUpdate, onNavig
           </p>
         </section>
       </div>
+
+      <EveningCheckinCard date={selectedDate} checkin={day.checkin ?? null} onDayUpdate={onDayUpdate} />
 
       {goalEditor === 'water' && (
         <GoalModals.Water date={selectedDate} settings={settings} onClose={() => setGoalEditor(null)} onSaved={onDayUpdate} />

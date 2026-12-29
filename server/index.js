@@ -16,12 +16,19 @@ import {
   buildStats,
   buildWeeklyWrap,
   computeWorkoutConsistency,
+  getCheckin,
   getSettings,
   getWeeklyPlan,
   isDateKey,
   isRestSplitName,
   listLoggedExercises,
+  listTasks,
+  materializeTaskSeries,
   normalizeExerciseTracking,
+  normalizeRepeatDays,
+  parseRepeatDays,
+  startOfWeek,
+  taskFromRow,
   todayKey,
   weekdayForDate,
 } from './day.js';
@@ -1078,27 +1085,44 @@ app.delete('/api/calendar/:id', (req, res) => {
   res.json({ ok: true, id });
 });
 
-/* --------------------------- Tomorrow tasks ------------------------ */
+/* ---------------------- Tasks: daily, weekly and repeating ---------- */
 
-function taskFromRow(row) {
-  return {
-    id: row.id,
-    date: row.plan_date,
-    title: row.title,
-    position: row.position,
-    done: Number(row.done) === 1,
-  };
+// How far ahead a new or edited repeating task is written as individual day rows.
+// Later weeks fill in on demand when a week or day is opened.
+const TASK_SERIES_HORIZON_DAYS = 62;
+
+function requireRepeatDays(value) {
+  if (value === undefined || value === null) return [];
+  const days = normalizeRepeatDays(value);
+  if (!days) throw new HttpError(400, 'Repeat days must be a list of weekdays.');
+  return days;
 }
 
+// Visible tasks for a range, including any repeating tasks due in that range.
 function tasksInRange(userId, from, to) {
-  return db
+  return listTasks(userId, from, to);
+}
+
+// First date on or after `date` that matches one of the repeat weekdays (0 = Sunday).
+function firstRepeatDay(date, days) {
+  for (let offset = 0; offset < 7; offset += 1) {
+    const candidate = addDays(date, offset);
+    const [year, month, day] = candidate.split('-').map(Number);
+    if (days.includes(new Date(Date.UTC(year, month - 1, day)).getUTCDay())) return candidate;
+  }
+  return date;
+}
+
+function taskById(userId, id) {
+  const row = db
     .prepare(
-      `SELECT id, plan_date, title, position, done FROM planning_tasks
-       WHERE user_id = ? AND plan_date BETWEEN ? AND ?
-       ORDER BY plan_date ASC, position ASC, id ASC`
+      `SELECT t.id, t.plan_date, t.title, t.position, t.done, t.series_id, s.days AS repeat_days
+       FROM planning_tasks t
+       LEFT JOIN task_series s ON s.id = t.series_id
+       WHERE t.id = ? AND t.user_id = ?`
     )
-    .all(userId, from, to)
-    .map(taskFromRow);
+    .get(id, userId);
+  return row ? taskFromRow(row) : null;
 }
 
 app.get('/api/tasks', (req, res) => {
@@ -1114,24 +1138,48 @@ app.post('/api/tasks', (req, res) => {
   const body = req.body || {};
   const date = requireDate(body.date);
   const title = requireString(body.title, 'Task title', { max: 100 });
-  const count = db
-    .prepare('SELECT COUNT(*) AS count FROM planning_tasks WHERE user_id = ? AND plan_date = ?')
-    .get(userId, date).count;
-  if (count >= 30) throw new HttpError(400, 'Keep each day to 30 tasks or fewer.');
-  const maxPosition = db
-    .prepare('SELECT COALESCE(MAX(position), -1) AS max FROM planning_tasks WHERE user_id = ? AND plan_date = ?')
-    .get(userId, date).max;
+  const repeatDays = requireRepeatDays(body.repeatDays);
   const now = nowIso();
-  const result = db
-    .prepare(
-      `INSERT INTO planning_tasks (user_id, plan_date, title, position, done, created_at, updated_at)
-       VALUES (?, ?, ?, ?, 0, ?, ?)`
-    )
-    .run(userId, date, title, maxPosition + 1, now, now);
-  const row = db
-    .prepare('SELECT id, plan_date, title, position, done FROM planning_tasks WHERE id = ? AND user_id = ?')
-    .get(Number(result.lastInsertRowid), userId);
-  res.status(201).json({ task: taskFromRow(row) });
+  let taskId = null;
+  transaction(() => {
+    if (repeatDays.length > 0) {
+      // Repeating task: one series row, then its day rows from the chosen date onward.
+      const startDay = firstRepeatDay(date, repeatDays);
+      const count = db
+        .prepare('SELECT COUNT(*) AS count FROM planning_tasks WHERE user_id = ? AND plan_date = ? AND hidden = 0')
+        .get(userId, startDay).count;
+      if (count >= 30) throw new HttpError(400, 'Keep each day to 30 tasks or fewer.');
+      const series = db
+        .prepare(
+          `INSERT INTO task_series (user_id, title, days, start_date, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?)`
+        )
+        .run(userId, title, JSON.stringify(repeatDays), date, now, now);
+      materializeTaskSeries(userId, date, addDays(date, TASK_SERIES_HORIZON_DAYS));
+      const row = db
+        .prepare(
+          'SELECT id FROM planning_tasks WHERE user_id = ? AND series_id = ? AND plan_date = ?'
+        )
+        .get(userId, Number(series.lastInsertRowid), date);
+      taskId = row ? row.id : null;
+    } else {
+      const count = db
+        .prepare('SELECT COUNT(*) AS count FROM planning_tasks WHERE user_id = ? AND plan_date = ? AND hidden = 0')
+        .get(userId, date).count;
+      if (count >= 30) throw new HttpError(400, 'Keep each day to 30 tasks or fewer.');
+      const maxPosition = db
+        .prepare('SELECT COALESCE(MAX(position), -1) AS max FROM planning_tasks WHERE user_id = ? AND plan_date = ?')
+        .get(userId, date).max;
+      const result = db
+        .prepare(
+          `INSERT INTO planning_tasks (user_id, plan_date, title, position, done, created_at, updated_at)
+           VALUES (?, ?, ?, ?, 0, ?, ?)`
+        )
+        .run(userId, date, title, maxPosition + 1, now, now);
+      taskId = Number(result.lastInsertRowid);
+    }
+  });
+  res.status(201).json({ task: taskId === null ? null : taskById(userId, taskId), day: buildDay(userId, date) });
 });
 
 app.post('/api/tasks/carry', (req, res) => {
@@ -1143,11 +1191,11 @@ app.post('/api/tasks/carry', (req, res) => {
   const unfinished = db
     .prepare(
       `SELECT id, title FROM planning_tasks
-       WHERE user_id = ? AND plan_date = ? AND done = 0 ORDER BY position ASC, id ASC`
+       WHERE user_id = ? AND plan_date = ? AND done = 0 AND hidden = 0 ORDER BY position ASC, id ASC`
     )
     .all(userId, fromDate);
   const existing = db
-    .prepare('SELECT lower(title) AS title FROM planning_tasks WHERE user_id = ? AND plan_date = ?')
+    .prepare('SELECT lower(title) AS title FROM planning_tasks WHERE user_id = ? AND plan_date = ? AND hidden = 0')
     .all(userId, toDate);
   const titles = new Set(existing.map((row) => row.title));
   let nextPosition =
@@ -1175,6 +1223,7 @@ app.post('/api/tasks/carry', (req, res) => {
     added,
     skipped: unfinished.length - added,
     tasks: tasksInRange(userId, fromDate, toDate),
+    day: buildDay(userId, fromDate),
   });
 });
 
@@ -1184,7 +1233,7 @@ app.put('/api/tasks/reorder', (req, res) => {
   const date = requireDate(body.date);
   if (!Array.isArray(body.ids)) throw new HttpError(400, 'Task order must be a list.');
   const existing = db
-    .prepare('SELECT id FROM planning_tasks WHERE user_id = ? AND plan_date = ?')
+    .prepare('SELECT id FROM planning_tasks WHERE user_id = ? AND plan_date = ? AND hidden = 0')
     .all(userId, date)
     .map((row) => row.id);
   const ids = body.ids.map((value) => {
@@ -1213,13 +1262,71 @@ app.put('/api/tasks/reorder', (req, res) => {
   res.json({ date, tasks: tasksInRange(userId, date, date) });
 });
 
+// Edit a repeating task from a date onward: rename it and/or change its weekdays.
+app.put('/api/tasks/series/:id', (req, res) => {
+  const userId = req.user.id;
+  const id = parseId(req.params.id, 'repeating task');
+  const series = db
+    .prepare('SELECT id, title, days, start_date FROM task_series WHERE id = ? AND user_id = ?')
+    .get(id, userId);
+  if (!series) throw new HttpError(404, 'Repeating task not found.');
+  const body = req.body || {};
+  const title = 'title' in body ? requireString(body.title, 'Task title', { max: 100 }) : series.title;
+  const days = 'days' in body ? requireRepeatDays(body.days) : parseRepeatDays(series.days);
+  if (days.length === 0) throw new HttpError(400, 'Choose at least one day for a repeating task.');
+  const from = isDateKey(body.from) ? body.from : todayKey();
+  const start = from > series.start_date ? from : series.start_date;
+  const keep = new Set(days);
+  const now = nowIso();
+  transaction(() => {
+    db.prepare('UPDATE task_series SET title = ?, days = ?, updated_at = ? WHERE id = ? AND user_id = ?').run(
+      title,
+      JSON.stringify(days),
+      now,
+      id,
+      userId
+    );
+    // Remove future days that are no longer selected, then rename the days that stay.
+    const rows = db
+      .prepare('SELECT id, plan_date FROM planning_tasks WHERE user_id = ? AND series_id = ? AND plan_date >= ?')
+      .all(userId, id, start);
+    for (const row of rows) {
+      if (!keep.has(weekdayForDate(row.plan_date))) {
+        db.prepare('DELETE FROM planning_tasks WHERE id = ?').run(row.id);
+      }
+    }
+    db.prepare(
+      'UPDATE planning_tasks SET title = ?, updated_at = ? WHERE user_id = ? AND series_id = ? AND plan_date >= ?'
+    ).run(title, now, userId, id, start);
+    materializeTaskSeries(userId, start, addDays(start, TASK_SERIES_HORIZON_DAYS));
+  });
+  res.json({ ok: true, day: buildDay(userId, start) });
+});
+
+// Stop a repeating task from a date onward. Earlier days stay as ordinary history.
+app.delete('/api/tasks/series/:id', (req, res) => {
+  const userId = req.user.id;
+  const id = parseId(req.params.id, 'repeating task');
+  const series = db.prepare('SELECT id FROM task_series WHERE id = ? AND user_id = ?').get(id, userId);
+  if (!series) throw new HttpError(404, 'Repeating task not found.');
+  const from = req.query.from && isDateKey(req.query.from) ? req.query.from : todayKey();
+  transaction(() => {
+    db.prepare('DELETE FROM planning_tasks WHERE user_id = ? AND series_id = ? AND plan_date >= ?').run(userId, id, from);
+    // Skipped days of this series are never shown again; remove them with the series.
+    db.prepare('DELETE FROM planning_tasks WHERE user_id = ? AND series_id = ? AND hidden = 1').run(userId, id);
+    db.prepare('UPDATE planning_tasks SET series_id = NULL WHERE user_id = ? AND series_id = ?').run(userId, id);
+    db.prepare('DELETE FROM task_series WHERE id = ? AND user_id = ?').run(id, userId);
+  });
+  res.json({ ok: true, id, day: buildDay(userId, from) });
+});
+
 app.put('/api/tasks/:id', (req, res) => {
   const userId = req.user.id;
   const id = parseId(req.params.id, 'task');
   const existing = db
-    .prepare('SELECT id, plan_date, title, position, done FROM planning_tasks WHERE id = ? AND user_id = ?')
+    .prepare('SELECT id, plan_date, title, position, done, hidden FROM planning_tasks WHERE id = ? AND user_id = ?')
     .get(id, userId);
-  if (!existing) throw new HttpError(404, 'Task not found.');
+  if (!existing || Number(existing.hidden) === 1) throw new HttpError(404, 'Task not found.');
   const body = req.body || {};
   const title = 'title' in body ? requireString(body.title, 'Task title', { max: 100 }) : existing.title;
   let done = Number(existing.done) === 1;
@@ -1234,19 +1341,109 @@ app.put('/api/tasks/:id', (req, res) => {
     id,
     userId
   );
-  const row = db
-    .prepare('SELECT id, plan_date, title, position, done FROM planning_tasks WHERE id = ? AND user_id = ?')
-    .get(id, userId);
-  res.json({ task: taskFromRow(row) });
+  res.json({ task: taskById(userId, id), day: buildDay(userId, existing.plan_date) });
 });
 
+// A repeating task is skipped for this day only; a one-off task is deleted.
 app.delete('/api/tasks/:id', (req, res) => {
   const userId = req.user.id;
   const id = parseId(req.params.id, 'task');
-  const existing = db.prepare('SELECT id FROM planning_tasks WHERE id = ? AND user_id = ?').get(id, userId);
+  const existing = db
+    .prepare('SELECT id, plan_date, series_id FROM planning_tasks WHERE id = ? AND user_id = ?')
+    .get(id, userId);
   if (!existing) throw new HttpError(404, 'Task not found.');
-  db.prepare('DELETE FROM planning_tasks WHERE id = ? AND user_id = ?').run(id, userId);
-  res.json({ ok: true, id });
+  const repeating = existing.series_id !== null && existing.series_id !== undefined;
+  if (repeating) {
+    db.prepare('UPDATE planning_tasks SET hidden = 1, updated_at = ? WHERE id = ? AND user_id = ?').run(nowIso(), id, userId);
+  } else {
+    db.prepare('DELETE FROM planning_tasks WHERE id = ? AND user_id = ?').run(id, userId);
+  }
+  res.json({ ok: true, id, skipped: repeating, day: buildDay(userId, existing.plan_date) });
+});
+
+/* --------------------- Weekly wins (top 3 for the week) ------------- */
+
+function winsForWeek(userId, weekStart) {
+  return db
+    .prepare('SELECT position, title, done FROM weekly_wins WHERE user_id = ? AND week_start = ? ORDER BY position ASC')
+    .all(userId, weekStart)
+    .map((row) => ({ position: row.position, title: row.title, done: Number(row.done) === 1 }));
+}
+
+app.get('/api/wins', (req, res) => {
+  const raw = req.query.start === undefined ? todayKey() : requireDate(req.query.start, 'week start');
+  const weekStart = startOfWeek(raw);
+  res.json({ weekStart, wins: winsForWeek(req.user.id, weekStart) });
+});
+
+app.put('/api/wins', (req, res) => {
+  const userId = req.user.id;
+  const body = req.body || {};
+  const weekStart = startOfWeek(requireDate(body.start, 'week start'));
+  const position = Number(body.position);
+  if (!Number.isInteger(position) || position < 0 || position > 2) {
+    throw new HttpError(400, 'Win position must be 0, 1 or 2.');
+  }
+  let title = '';
+  if (body.title !== undefined && body.title !== null) {
+    if (typeof body.title !== 'string') throw new HttpError(400, 'Win title must be text.');
+    title = body.title.replace(/\s+/g, ' ').trim().slice(0, 100);
+  }
+  if ('done' in body && typeof body.done !== 'boolean') throw new HttpError(400, 'Done must be true or false.');
+  const existing = db
+    .prepare('SELECT done FROM weekly_wins WHERE user_id = ? AND week_start = ? AND position = ?')
+    .get(userId, weekStart, position);
+  const done = 'done' in body ? body.done : existing ? Number(existing.done) === 1 : false;
+  if (!title) {
+    db.prepare('DELETE FROM weekly_wins WHERE user_id = ? AND week_start = ? AND position = ?').run(userId, weekStart, position);
+  } else {
+    db.prepare(
+      `INSERT INTO weekly_wins (user_id, week_start, position, title, done, updated_at) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(user_id, week_start, position) DO UPDATE SET title = excluded.title, done = excluded.done, updated_at = excluded.updated_at`
+    ).run(userId, weekStart, position, title, done ? 1 : 0, nowIso());
+  }
+  res.json({ weekStart, wins: winsForWeek(userId, weekStart) });
+});
+
+/* ------------------------- Evening check-ins ------------------------ */
+
+const MAX_CHECKIN_NOTE_CHARS = 140;
+
+app.get('/api/checkins', (req, res) => {
+  const { start, end } = requireRange(req.query.from, req.query.to, { label: 'check-in range', maxDays: 62 });
+  const checkins = db
+    .prepare('SELECT date, mood, note, updated_at FROM day_checkins WHERE user_id = ? AND date BETWEEN ? AND ? ORDER BY date ASC')
+    .all(req.user.id, start, end)
+    .map((row) => ({ date: row.date, mood: row.mood ?? null, note: row.note || '', updatedAt: row.updated_at }));
+  res.json({ checkins });
+});
+
+app.put('/api/checkins/:date', (req, res) => {
+  const userId = req.user.id;
+  const date = requireDate(req.params.date);
+  const body = req.body || {};
+  const existing = db.prepare('SELECT mood, note FROM day_checkins WHERE user_id = ? AND date = ?').get(userId, date);
+  let mood = existing && existing.mood !== null && existing.mood !== undefined ? Number(existing.mood) : null;
+  let note = existing?.note || '';
+  if ('mood' in body) {
+    mood = body.mood === null ? null : requireNumber(body.mood, 'Mood', { min: 1, max: 5, integer: true });
+  }
+  if ('note' in body) {
+    if (body.note !== null && typeof body.note !== 'string') throw new HttpError(400, 'Check-in note must be text.');
+    note = typeof body.note === 'string' ? body.note.replace(/\s+/g, ' ').trim() : '';
+    if (note.length > MAX_CHECKIN_NOTE_CHARS) {
+      throw new HttpError(400, `Keep the check-in line to ${MAX_CHECKIN_NOTE_CHARS} characters or fewer.`);
+    }
+  }
+  if (mood === null && !note) {
+    db.prepare('DELETE FROM day_checkins WHERE user_id = ? AND date = ?').run(userId, date);
+  } else {
+    db.prepare(
+      `INSERT INTO day_checkins (user_id, date, mood, note, updated_at) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(user_id, date) DO UPDATE SET mood = excluded.mood, note = excluded.note, updated_at = excluded.updated_at`
+    ).run(userId, date, mood, note, nowIso());
+  }
+  res.json({ day: buildDay(userId, date), checkin: getCheckin(userId, date) });
 });
 
 /* ----------------------------- Fitness ----------------------------- */
@@ -1990,11 +2187,28 @@ app.get('/api/export', (req, res) => {
       .all(userId),
     planningTasks: db
       .prepare(
-        `SELECT id, plan_date AS date, title, position, done, created_at AS createdAt
-         FROM planning_tasks WHERE user_id = ? ORDER BY plan_date ASC, position ASC, id ASC`
+        `SELECT t.id, t.plan_date AS date, t.title, t.position, t.done, t.series_id AS seriesId,
+                s.days AS repeatDays, t.created_at AS createdAt
+         FROM planning_tasks t LEFT JOIN task_series s ON s.id = t.series_id
+         WHERE t.user_id = ? AND t.hidden = 0 ORDER BY t.plan_date ASC, t.position ASC, t.id ASC`
       )
       .all(userId)
+      .map((row) => ({
+        ...row,
+        done: Number(row.done) === 1,
+        repeatDays: row.seriesId === null ? [] : parseRepeatDays(row.repeatDays),
+      })),
+    taskSeries: db
+      .prepare('SELECT id, title, days, start_date AS startDate, created_at AS createdAt FROM task_series WHERE user_id = ? ORDER BY id ASC')
+      .all(userId)
+      .map((row) => ({ ...row, days: parseRepeatDays(row.days) })),
+    weeklyWins: db
+      .prepare('SELECT week_start AS weekStart, position, title, done FROM weekly_wins WHERE user_id = ? ORDER BY week_start ASC, position ASC')
+      .all(userId)
       .map((row) => ({ ...row, done: Number(row.done) === 1 })),
+    dayCheckins: db
+      .prepare('SELECT date, mood, note, updated_at AS updatedAt FROM day_checkins WHERE user_id = ? ORDER BY date ASC')
+      .all(userId),
     planningBlocks: db
       .prepare(
         `SELECT id, date, title, start_time AS startTime, end_time AS endTime, category, notes

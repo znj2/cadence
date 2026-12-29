@@ -458,7 +458,7 @@
 .session-mark {
   display: inline-flex;
   flex-shrink: 0;
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .session-copy {
   display: flex;
@@ -1121,7 +1121,7 @@
 }
 .habit-stats-foot svg {
   margin-top: 2px;
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 /* ------------------------- Page media queries ---------------------------- */

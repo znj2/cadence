@@ -37,7 +37,7 @@
   font-variant-numeric: tabular-nums;
 }
 .trial-bar-item svg {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .trial-bar-sep {
   width: 3px;
@@ -107,7 +107,7 @@
   border: 1px solid var(--line);
   border-radius: 9px;
   background: var(--surface);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .pricing-status.is-highlight .pricing-status-icon {
   border-color: transparent;

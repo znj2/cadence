@@ -2,8 +2,8 @@
  * Weekly AI coach.
  *
  * Reads the user's real week (study, reflections, sleep, screen, workout split,
- * habits, water, nutrition). When the user has 2+ weeks of logged data, the
- * prompt also gets multi-week trends and past reflection reasons.
+ * habits, water, nutrition, evening check-ins). When the user has 2+ weeks of
+ * logged data, the prompt also gets multi-week trends and past reflection reasons.
  *
  * With a Baseten/OpenAI-compatible key the model writes the analysis. Without
  * a key (or when the call fails), a built-in coach writes the analysis from the
@@ -24,6 +24,8 @@ Use only the data provided. Never invent numbers, sessions or habits.
 Celebrate specific wins with the real numbers. Call out excuses, missed sessions, low sleep, high screen time and avoidance honestly and directly, but attack habits and excuses, not the person's worth.
 Give concrete, evidence-based tips (for example: phone out of reach during study, fixed sleep and wake times, implementation intentions such as "After breakfast I study maths for 25 minutes at my desk", active recall and spaced practice, shorter focused blocks, progressive overload, protein at each meal, planning the next workout the night before).
 When reflection data is present, point to the reasons and times the user focuses best or loses focus.
+Evening check-ins are the user's own end-of-day reflections: a mood/energy rating from 1 to 5 and one line (a highlight or tomorrow's #1 fix). When eveningCheckins is not empty, use them: give the average mood, point to the highest and lowest days, and turn the user's one-line notes into specific wins, honest observations or next-week tips. Quote the user's own words when it makes the point sharper. Never invent check-ins, moods or notes that are not in the data.
+Weekly history entries also carry eveningCheckinCount, avgMood and that week's check-in notes: use them for long-term mood patterns.
 If the user has little or no data, say so plainly and keep it short.
 Reply with strict JSON only, no prose, in this exact shape:
 {"headline":"one sharp sentence","wins":["..."],"honest":["..."],"tips":["..."]}
@@ -79,6 +81,36 @@ function weekReflections(userId, start, end) {
     .prepare(`${REFLECTION_SELECT} WHERE user_id = ? AND date BETWEEN ? AND ? ORDER BY date ASC, id ASC`)
     .all(userId, start, end)
     .map(reflectionFromRow);
+}
+
+const WEEKDAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+function weekdayName(dateKey) {
+  const [year, month, day] = dateKey.split('-').map(Number);
+  return WEEKDAY_NAMES[new Date(Date.UTC(year, month - 1, day)).getUTCDay()];
+}
+
+// The user's compact evening check-ins (mood 1–5 and one optional line) for a date range.
+function checkinsInRange(userId, start, end) {
+  return db
+    .prepare('SELECT date, mood, note FROM day_checkins WHERE user_id = ? AND date BETWEEN ? AND ? ORDER BY date ASC')
+    .all(userId, start, end)
+    .map((row) => ({
+      date: row.date,
+      weekday: weekdayName(row.date),
+      mood: row.mood === null || row.mood === undefined ? null : Number(row.mood),
+      note: String(row.note || '').trim(),
+    }))
+    .filter((entry) => entry.mood !== null || entry.note);
+}
+
+function checkinSummary(checkins) {
+  const rated = checkins.filter((entry) => typeof entry.mood === 'number');
+  const avgMood = rated.length > 0 ? round1(average(rated.map((entry) => entry.mood))) : null;
+  const lowest = rated.length > 0 ? rated.reduce((min, entry) => (entry.mood < min.mood ? entry : min)) : null;
+  const highest = rated.length > 0 ? rated.reduce((max, entry) => (entry.mood > max.mood ? entry : max)) : null;
+  const brief = (entry) => (entry ? { date: entry.date, weekday: entry.weekday, mood: entry.mood } : null);
+  return { count: checkins.length, ratedCount: rated.length, avgMood, lowest: brief(lowest), highest: brief(highest) };
 }
 
 function weekDetails(userId, start, end) {
@@ -152,6 +184,8 @@ function buildWeeklyHistory(userId, weekStart) {
     const end = addDays(start, 6);
     const wrap = buildWeeklyWrap(userId, end);
     const reflections = weekReflections(userId, start, end);
+    const checkins = checkinsInRange(userId, start, end);
+    const checkinStats = checkinSummary(checkins);
     history.push({
       weekStart: start,
       daysLogged: wrap.consistency.daysLogged,
@@ -171,7 +205,14 @@ function buildWeeklyHistory(userId, weekStart) {
         reflections.length > 0 ? round1(average(reflections.map((item) => item.productivity))) : null,
       topDistractors: topTags(reflections.flatMap((item) => item.distractors)),
       topHelpers: topTags(reflections.flatMap((item) => item.helpers)),
-      hasData: wrap.consistency.daysLogged > 0 || wrap.study.minutes > 0 || reflections.length > 0,
+      eveningCheckinCount: checkinStats.count,
+      avgMood: checkinStats.avgMood,
+      eveningCheckins: checkins,
+      hasData:
+        wrap.consistency.daysLogged > 0 ||
+        wrap.study.minutes > 0 ||
+        reflections.length > 0 ||
+        checkins.length > 0,
     });
   }
   return history;
@@ -253,10 +294,11 @@ function durationLabel(minutes) {
   return rest === 0 ? `${hours}h` : `${hours}h ${rest}m`;
 }
 
-function fallbackAnalysis({ wrap, reflections, details, history, historyUsed }) {
+function fallbackAnalysis({ wrap, reflections, details, history, historyUsed, checkins }) {
   const wins = [];
   const honest = [];
   const tips = [];
+  const checkinStats = checkinSummary(checkins);
 
   const studyMinutes = wrap.study.minutes;
   const workout = wrap.workout;
@@ -303,6 +345,13 @@ function fallbackAnalysis({ wrap, reflections, details, history, historyUsed }) 
   if (details.habits.total > 0 && details.habits.done >= details.habits.total) {
     wins.push('Every habit was ticked on the days you tracked them.');
   }
+  if (checkinStats.avgMood !== null && checkinStats.avgMood >= 3.6) {
+    wins.push(
+      `Evening check-ins averaged ${checkinStats.avgMood}/5 across ${checkinStats.ratedCount} ${
+        checkinStats.ratedCount === 1 ? 'night' : 'nights'
+      }${checkinStats.highest ? `, peaking on ${checkinStats.highest.weekday}` : ''}.`
+    );
+  }
   if (wins.length === 0) {
     wins.push(`You logged ${consistency.daysLogged} active ${consistency.daysLogged === 1 ? 'day' : 'days'} this week.`);
   }
@@ -340,6 +389,17 @@ function fallbackAnalysis({ wrap, reflections, details, history, historyUsed }) 
   if (details.nutrition.days > 0 && details.nutrition.days < 4) {
     honest.push(`Nutrition was logged on only ${details.nutrition.days} of 7 days, so the macro picture is incomplete.`);
   }
+  if (checkinStats.avgMood !== null && checkinStats.avgMood <= 2.4) {
+    honest.push(
+      `Evening energy averaged ${checkinStats.avgMood}/5${
+        checkinStats.lowest ? `, lowest on ${checkinStats.lowest.weekday}` : ''
+      }. Low mood is data: check sleep, screen time and study load before pushing harder.`
+    );
+  } else if (checkinStats.avgMood !== null && checkinStats.avgMood < 3.6 && checkinStats.lowest) {
+    honest.push(
+      `Evening energy sat at ${checkinStats.avgMood}/5 on average and dipped to ${checkinStats.lowest.mood}/5 on ${checkinStats.lowest.weekday}.`
+    );
+  }
   if (historyUsed) {
     const previous = history.slice(1).filter((week) => week.hasData);
     if (previous.length > 0) {
@@ -362,6 +422,13 @@ function fallbackAnalysis({ wrap, reflections, details, history, historyUsed }) 
     honest.push('Nothing collapsed this week, but there is still room to push one habit from good to automatic.');
   }
 
+  const checkinNotes = checkins.filter((entry) => entry.note);
+  if (checkinNotes.length > 0) {
+    const latest = checkinNotes[checkinNotes.length - 1];
+    tips.unshift(
+      `Your own end-of-day note from ${latest.weekday}: “${latest.note}”. Make that the first thing you act on next week.`
+    );
+  }
   if (topDistractors.length > 0) {
     tips.push(`Your top distraction is ${topDistractors[0].tag}. Remove it from reach before the next study block starts.`);
   } else {
@@ -412,6 +479,8 @@ export async function buildWeeklyAnalysis(userId, startInput) {
   const wrap = buildWeeklyWrap(userId, weekEnd);
   const reflections = weekReflections(userId, weekStart, weekEnd);
   const details = weekDetails(userId, weekStart, weekEnd);
+  const checkins = checkinsInRange(userId, weekStart, weekEnd);
+  const checkinStats = checkinSummary(checkins);
   const history = buildWeeklyHistory(userId, weekStart);
   const weeksWithData = history.filter((week) => week.hasData).length;
   const historyUsed = weeksWithData >= 2;
@@ -425,6 +494,8 @@ export async function buildWeeklyAnalysis(userId, startInput) {
     nutrition: details.nutrition,
     dailyLog: details.daily,
     focusReflections: reflections,
+    eveningCheckins: checkins,
+    eveningCheckinSummary: checkinStats,
   };
 
   let pastReflections = [];
@@ -470,6 +541,7 @@ export async function buildWeeklyAnalysis(userId, startInput) {
       details,
       history,
       historyUsed,
+      checkins,
     });
   }
 
@@ -484,6 +556,7 @@ export async function buildWeeklyAnalysis(userId, startInput) {
     tips: analysis.tips,
     historyUsed,
     weeksWithData,
+    checkinsUsed: checkins.length,
     notice,
   };
 }

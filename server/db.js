@@ -3,7 +3,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
-import { DEMO_ACCOUNT, hasDemoData, seedDemoWorkspace } from './demo.js';
+import { DEMO_ACCOUNT, backfillDemoShowcase, hasDemoData, seedDemoWorkspace } from './demo.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const dataDir = process.env.DATA_DIR || join(__dirname, '..', 'data');
@@ -215,6 +215,36 @@ db.exec(`
     updated_at TEXT NOT NULL
   );
 
+  CREATE TABLE IF NOT EXISTS task_series (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    days TEXT NOT NULL DEFAULT '[]',
+    start_date TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_task_series_user ON task_series(user_id);
+
+  CREATE TABLE IF NOT EXISTS weekly_wins (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    week_start TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    title TEXT NOT NULL DEFAULT '',
+    done INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, week_start, position)
+  );
+
+  CREATE TABLE IF NOT EXISTS day_checkins (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    date TEXT NOT NULL,
+    mood INTEGER,
+    note TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, date)
+  );
+
   CREATE TABLE IF NOT EXISTS saved_meals (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -307,6 +337,13 @@ ensureColumn('users', 'plan', 'TEXT');
 ensureColumn('users', 'subscribed_at', 'TEXT');
 ensureColumn('users', 'stripe_customer_id', 'TEXT');
 ensureColumn('users', 'stripe_subscription_id', 'TEXT');
+// Task manager: repeating series link and per-day skip flag on materialised tasks.
+ensureColumn('planning_tasks', 'series_id', 'INTEGER');
+ensureColumn('planning_tasks', 'hidden', 'INTEGER NOT NULL DEFAULT 0');
+// One materialised occurrence per series per day. Old one-off tasks keep a NULL series_id.
+db.exec(
+  'CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_series_date ON planning_tasks(series_id, plan_date) WHERE series_id IS NOT NULL'
+);
 
 // One account per email address. Old rows stay valid: SQLite allows many NULL emails.
 db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users(email)');
@@ -438,6 +475,7 @@ try {
     ensureSettings.run(demoUser.id, bootNow);
     ensureCompanion.run(demoUser.id, bootNow);
     if (!hasDemoData(db, demoUser.id)) seedDemoWorkspace(db, demoUser.id, bootToday);
+    else backfillDemoShowcase(db, demoUser.id, bootToday);
   }
 
   // Backfill profile and trial fields for any other account made before this change.

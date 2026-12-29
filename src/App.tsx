@@ -20,14 +20,23 @@ import { StatsPage } from './pages/StatsPage';
 import { StudyPage } from './pages/StudyPage';
 import type { DayBundle, DayResponse, PageKey, PublicConfig, Theme, User } from './types';
 
+const THEME_COLORS: Record<Theme, string> = {
+  obsidian: '#0F0F0D',
+  paper: '#F7F6F2',
+  slate: '#111315',
+};
+
+// Obsidian Sage is the default. Older saves of the two-theme toggle map to the closest preset.
 function initialTheme(): Theme {
   try {
     const stored = localStorage.getItem('cadence-theme');
-    if (stored === 'light' || stored === 'dark') return stored;
+    if (stored === 'obsidian' || stored === 'paper' || stored === 'slate') return stored;
+    if (stored === 'dark') return 'obsidian';
+    if (stored === 'light') return 'paper';
   } catch {
-    // Storage can be blocked in private modes; fall back to the OS preference.
+    // Storage can be blocked in private modes; the default preset still applies.
   }
-  return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  return 'obsidian';
 }
 
 function BootScreen() {
@@ -117,7 +126,7 @@ function AppContent() {
       // Ignore storage failures; the theme still applies for this session.
     }
     const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute('content', theme === 'dark' ? '#0D0D0C' : '#F5F5F2');
+    if (meta) meta.setAttribute('content', THEME_COLORS[theme]);
   }, [theme]);
 
   const loadConfig = useCallback(async () => {
@@ -275,7 +284,7 @@ function AppContent() {
       });
   }, [user, day, selectedDate, applyDay, notify]);
 
-  const toggleTheme = useCallback(() => setTheme((value) => (value === 'light' ? 'dark' : 'light')), []);
+  const handleThemeChange = useCallback((next: Theme) => setTheme(next), []);
 
   const handleLogin = useCallback((nextUser: User) => {
     lastRewardCheckRef.current = '';
@@ -319,14 +328,14 @@ function AppContent() {
   if (booting) return <BootScreen />;
 
   if (!user) {
-    return <LoginPage theme={theme} config={config} onToggleTheme={toggleTheme} onLogin={handleLogin} />;
+    return <LoginPage theme={theme} config={config} onThemeChange={handleThemeChange} onLogin={handleLogin} />;
   }
 
   if (!user.hasFullAccess) {
     return (
       <PaywallScreen
         theme={theme}
-        onToggleTheme={toggleTheme}
+        onThemeChange={handleThemeChange}
         onLogout={() => void handleLogout()}
         onRefreshUser={refreshUser}
       />
@@ -355,7 +364,7 @@ function AppContent() {
           date={selectedDate}
           theme={theme}
           onDateChange={setSelectedDate}
-          onToggleTheme={toggleTheme}
+          onThemeChange={handleThemeChange}
           onOpenMenu={() => setDrawerOpen(true)}
         />
 

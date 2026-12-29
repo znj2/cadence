@@ -160,7 +160,8 @@
   border: 1px solid var(--stage-line);
   border-radius: 17px;
 }
-:root[data-theme='dark'] .companion-stage {
+:root[data-theme='obsidian'] .companion-stage,
+:root[data-theme='slate'] .companion-stage {
   --stage-ink: #f1f0ea;
   --stage-muted: rgba(241, 240, 234, 0.55);
   --stage-line: rgba(241, 240, 234, 0.11);
@@ -175,10 +176,12 @@
 .companion-stage-chick {
   background: linear-gradient(180deg, #eef2ec 0%, #e4ebe2 100%);
 }
-:root[data-theme='dark'] .companion-stage-shiba {
+:root[data-theme='obsidian'] .companion-stage-shiba,
+:root[data-theme='slate'] .companion-stage-shiba {
   background: linear-gradient(180deg, #231f1a 0%, #1b1916 100%);
 }
-:root[data-theme='dark'] .companion-stage-chick {
+:root[data-theme='obsidian'] .companion-stage-chick,
+:root[data-theme='slate'] .companion-stage-chick {
   background: linear-gradient(180deg, #1a211c 0%, #151a16 100%);
 }
 .companion-stage::before {
@@ -550,7 +553,7 @@
   color: var(--accent-ink);
 }
 .bonus-check.is-done svg {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .bonus-card:not(.is-claimed) .bonus-check.is-done {
   background: var(--surface);

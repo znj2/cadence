@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -7,25 +8,21 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import {
-  ArrowDown,
-  ArrowRight,
-  ArrowUp,
   CalendarDays,
   CalendarRange,
-  Check,
   ChevronLeft,
   ChevronRight,
   Clock,
   Flag,
-  ListChecks,
   Loader2,
   Plus,
   RotateCw,
-  StickyNote,
   Trash2,
 } from 'lucide-react';
 import { api, errorMessage } from '../api';
 import { Modal } from '../components/Modal';
+import { ScratchpadCard } from '../components/ScratchpadCard';
+import { TaskManager } from '../components/TaskManager';
 import { useToast } from '../components/Toast';
 import {
   WEEKDAY_SHORT,
@@ -92,6 +89,7 @@ interface BlockDraft {
   endTime: string;
   category: PlanningCategory;
   notes: string;
+  fromTask: boolean;
 }
 
 interface EventDraft {
@@ -147,11 +145,6 @@ function snapMinutes(value: number): number {
 function currentMinuteOfDay(): number {
   const now = new Date();
   return now.getHours() * 60 + now.getMinutes() + now.getSeconds() / 60;
-}
-
-function compareTasks(a: PlanningTask, b: PlanningTask): number {
-  if (a.date !== b.date) return a.date.localeCompare(b.date);
-  return a.position - b.position || a.id - b.id;
 }
 
 function blockMinutes(block: PlanningBlock): number {
@@ -537,78 +530,6 @@ function WeekTimetable({
   );
 }
 
-function TaskItem({
-  task,
-  index,
-  showPriority,
-  disabled,
-  onToggle,
-  onDelete,
-  onMove,
-}: {
-  task: PlanningTask;
-  index: number;
-  showPriority: boolean;
-  disabled: boolean;
-  onToggle: (task: PlanningTask) => void;
-  onDelete: (task: PlanningTask) => void;
-  onMove: (index: number, direction: -1 | 1) => void;
-}) {
-  return (
-    <li className={`task-row ${task.done ? 'is-done' : ''}`}>
-      {showPriority && <span className="task-priority">{index + 1}</span>}
-      <button
-        type="button"
-        role="checkbox"
-        aria-checked={task.done}
-        aria-label={task.done ? `Mark ${task.title} as not done` : `Mark ${task.title} as done`}
-        className={`habit-check ${task.done ? 'is-checked' : ''}`}
-        onClick={() => onToggle(task)}
-        disabled={disabled}
-      >
-        <Check size={12} strokeWidth={3} aria-hidden="true" />
-      </button>
-      <span className="task-title" title={task.title}>
-        {task.title}
-      </span>
-      {showPriority && (
-        <span className="task-move-group">
-          <button
-            type="button"
-            className="icon-btn icon-btn-sm"
-            onClick={() => onMove(index, -1)}
-            disabled={disabled || index === 0}
-            aria-label={`Move ${task.title} up`}
-            title="Higher priority"
-          >
-            <ArrowUp size={13} aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            className="icon-btn icon-btn-sm"
-            onClick={() => onMove(index, 1)}
-            disabled={disabled}
-            aria-label={`Move ${task.title} down`}
-            title="Lower priority"
-          >
-            <ArrowDown size={13} aria-hidden="true" />
-          </button>
-        </span>
-      )}
-      <button
-        type="button"
-        className="icon-btn icon-btn-sm task-delete"
-        onClick={() => onDelete(task)}
-        disabled={disabled}
-        aria-label={`Delete task ${task.title}`}
-        title="Delete task"
-      >
-        <Trash2 size={14} aria-hidden="true" />
-      </button>
-    </li>
-  );
-}
-
 export function PlanningPage({ day, selectedDate, onDayUpdate, onSelectDate }: PlanningPageProps) {
   const { notify } = useToast();
   const today = todayKey();
@@ -636,24 +557,9 @@ export function PlanningPage({ day, selectedDate, onDayUpdate, onSelectDate }: P
   const [eventBusy, setEventBusy] = useState(false);
   const [eventError, setEventError] = useState<string | null>(null);
 
-  // Tomorrow tasks state
-  const tomorrowDate = addDaysKey(selectedDate, 1);
-  const [tasks, setTasks] = useState<PlanningTask[]>([]);
-  const [tasksLoading, setTasksLoading] = useState(true);
-  const [tasksError, setTasksError] = useState<string | null>(null);
-  const [taskRefresh, setTaskRefresh] = useState(0);
-  const [taskBusy, setTaskBusy] = useState<string | null>(null);
-  const [todayDraft, setTodayDraft] = useState('');
-  const [tomorrowDraft, setTomorrowDraft] = useState('');
-
-  // Scratchpad notes state (auto-saved per profile).
-  const [noteText, setNoteText] = useState('');
-  const [noteStatus, setNoteStatus] = useState<'loading' | 'idle' | 'dirty' | 'saving' | 'saved' | 'error'>('loading');
-  const [noteError, setNoteError] = useState<string | null>(null);
-  const [noteSavedAt, setNoteSavedAt] = useState<string | null>(null);
-  const noteTextRef = useRef('');
-  const lastSavedNoteRef = useRef<string | null>(null);
-  const noteTimerRef = useRef<number | null>(null);
+  // Number of tasks planned for the day after the selected date (shown in the header stats).
+  const [tomorrowTaskCount, setTomorrowTaskCount] = useState(0);
+  const handleTaskCounts = useCallback((counts: { tomorrow: number }) => setTomorrowTaskCount(counts.tomorrow), []);
 
   const weekDays = useMemo(() => Array.from({ length: 7 }, (_, index) => addDaysKey(weekStart, index)), [weekStart]);
   const weekEnd = weekDays[6];
@@ -695,16 +601,6 @@ export function PlanningPage({ day, selectedDate, onDayUpdate, onSelectDate }: P
     }
     return map;
   }, [monthEvents]);
-
-  const todayTasks = useMemo(
-    () => tasks.filter((task) => task.date === selectedDate).sort(compareTasks),
-    [tasks, selectedDate]
-  );
-  const tomorrowTasks = useMemo(
-    () => tasks.filter((task) => task.date === tomorrowDate).sort(compareTasks),
-    [tasks, tomorrowDate]
-  );
-  const unfinishedToday = todayTasks.filter((task) => !task.done).length;
 
   // Fetch the displayed week of time blocks.
   useEffect(() => {
@@ -759,61 +655,6 @@ export function PlanningPage({ day, selectedDate, onDayUpdate, onSelectDate }: P
     };
   }, [view, monthMeta.gridStart, monthMeta.gridEnd, monthRefresh]);
 
-  // Fetch today's and tomorrow's task lists.
-  useEffect(() => {
-    const controller = new AbortController();
-    let cancelled = false;
-    setTasksLoading(true);
-    setTasksError(null);
-    api<{ tasks: PlanningTask[] }>(`/api/tasks?from=${selectedDate}&to=${tomorrowDate}`, {
-      signal: controller.signal,
-    })
-      .then((response) => {
-        if (!cancelled) setTasks(response.tasks.slice().sort(compareTasks));
-      })
-      .catch((error) => {
-        if (cancelled) return;
-        if (error instanceof DOMException && error.name === 'AbortError') return;
-        setTasksError(errorMessage(error));
-      })
-      .finally(() => {
-        if (!cancelled) setTasksLoading(false);
-      });
-    return () => {
-      cancelled = true;
-      controller.abort();
-    };
-  }, [selectedDate, tomorrowDate, taskRefresh]);
-
-  // Load this profile's scratchpad once.
-  useEffect(() => {
-    let cancelled = false;
-    api<{ content: string; updatedAt: string | null }>('/api/planning/notes')
-      .then((response) => {
-        if (cancelled) return;
-        noteTextRef.current = response.content;
-        lastSavedNoteRef.current = response.content;
-        setNoteText(response.content);
-        setNoteSavedAt(response.updatedAt);
-        setNoteStatus(response.content ? 'saved' : 'idle');
-      })
-      .catch((error) => {
-        if (cancelled) return;
-        setNoteError(errorMessage(error));
-        setNoteStatus('error');
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  useEffect(
-    () => () => {
-      if (noteTimerRef.current !== null) window.clearTimeout(noteTimerRef.current);
-    },
-    []
-  );
-
   function goWeek(delta: number) {
     const next = addDaysKey(weekStart, delta * 7);
     setWeekBlocks([]);
@@ -853,7 +694,7 @@ export function PlanningPage({ day, selectedDate, onDayUpdate, onSelectDate }: P
 
   function openCreateBlock(date: string, startTime = '09:00', endTime = '10:00') {
     setBlockError(null);
-    setBlockDraft({ id: null, date, title: '', startTime, endTime, category: 'deep', notes: '' });
+    setBlockDraft({ id: null, date, title: '', startTime, endTime, category: 'deep', notes: '', fromTask: false });
   }
 
   function openEditBlock(block: PlanningBlock) {
@@ -866,6 +707,55 @@ export function PlanningPage({ day, selectedDate, onDayUpdate, onSelectDate }: P
       endTime: block.endTime,
       category: block.category,
       notes: block.notes,
+      fromTask: false,
+    });
+  }
+
+  // First free one-hour slot on a date, scanning 09:00–21:00 in 15-minute steps.
+  function nextFreeSlot(date: string, blocks: PlanningBlock[]): { startTime: string; endTime: string } {
+    const dayBlocks = blocks.filter((block) => block.date === date);
+    for (let start = 9 * 60; start <= 21 * 60; start += SNAP_MIN) {
+      const end = start + 60;
+      const clash = dayBlocks.some(
+        (block) => timeToMinutes(block.startTime) < end && timeToMinutes(block.endTime) > start
+      );
+      if (!clash) return { startTime: minutesToTime(start), endTime: minutesToTime(end) };
+    }
+    return { startTime: '09:00', endTime: '10:00' };
+  }
+
+  // Schedule a task straight from the list: open the block editor on the task's day,
+  // prefilled with its title and the next free hour. The user can adjust before saving.
+  async function scheduleTask(task: PlanningTask) {
+    const targetWeek = startOfWeekMonday(task.date);
+    let blocks = weekBlocks;
+    if (targetWeek !== weekStart) {
+      // The task is on another week: read that week's blocks so the suggested hour is really free.
+      try {
+        const response = await api<{ start: string; end: string; blocks: PlanningBlock[] }>(
+          `/api/planning/week?start=${targetWeek}`
+        );
+        blocks = response.blocks ?? [];
+      } catch {
+        blocks = [];
+      }
+      setWeekBlocks([]);
+      setWeekError(null);
+      setWeekStart(targetWeek);
+    }
+    if (view !== 'week') setView('week');
+    setSelectedBlockId(null);
+    const slot = nextFreeSlot(task.date, blocks);
+    setBlockError(null);
+    setBlockDraft({
+      id: null,
+      date: task.date,
+      title: task.title.slice(0, 80),
+      startTime: slot.startTime,
+      endTime: slot.endTime,
+      category: 'deep',
+      notes: '',
+      fromTask: true,
     });
   }
 
@@ -926,7 +816,13 @@ export function PlanningPage({ day, selectedDate, onDayUpdate, onSelectDate }: P
       if (response.day.date === day.date) onDayUpdate(response.day);
       setWeekRefresh((value) => value + 1);
       setBlockDraft(null);
-      notify(blockDraft.id === null ? 'Time block added.' : 'Time block updated.', 'success');
+      const scheduledMessage =
+        blockDraft.fromTask && blockDraft.id === null
+          ? `Scheduled: ${title} · ${formatTime(blockDraft.startTime)} – ${formatTime(blockDraft.endTime)}.`
+          : blockDraft.id === null
+            ? 'Time block added.'
+            : 'Time block updated.';
+      notify(scheduledMessage, 'success');
     } catch (error) {
       setBlockError(errorMessage(error));
     } finally {
@@ -1101,165 +997,6 @@ export function PlanningPage({ day, selectedDate, onDayUpdate, onSelectDate }: P
     }
   }
 
-  /* ------------------------------ Scratchpad ------------------------------- */
-
-  async function flushNotes() {
-    if (noteTimerRef.current !== null) {
-      window.clearTimeout(noteTimerRef.current);
-      noteTimerRef.current = null;
-    }
-    const text = noteTextRef.current;
-    if (lastSavedNoteRef.current === null || text === lastSavedNoteRef.current) return;
-    setNoteStatus('saving');
-    setNoteError(null);
-    try {
-      const response = await api<{ content: string; updatedAt: string }>('/api/planning/notes', {
-        method: 'PUT',
-        body: { content: text },
-      });
-      lastSavedNoteRef.current = text;
-      setNoteSavedAt(response.updatedAt);
-      if (noteTextRef.current === text) {
-        setNoteStatus('saved');
-      } else {
-        // More text arrived while saving: keep the indicator busy and save again.
-        setNoteStatus('dirty');
-        noteTimerRef.current = window.setTimeout(() => void flushNotes(), 500);
-      }
-    } catch (error) {
-      setNoteError(errorMessage(error));
-      setNoteStatus('error');
-    }
-  }
-
-  function handleNoteChange(value: string) {
-    noteTextRef.current = value;
-    setNoteText(value);
-    if (lastSavedNoteRef.current === null) return;
-    if (value === lastSavedNoteRef.current) {
-      setNoteStatus('saved');
-      return;
-    }
-    setNoteStatus('dirty');
-    setNoteError(null);
-    if (noteTimerRef.current !== null) window.clearTimeout(noteTimerRef.current);
-    noteTimerRef.current = window.setTimeout(() => void flushNotes(), 700);
-  }
-
-  const noteStatusLabel =
-    noteStatus === 'saving' || noteStatus === 'dirty'
-      ? 'Saving…'
-      : noteStatus === 'saved'
-        ? 'Saved'
-        : noteStatus === 'error'
-          ? 'Not saved'
-          : noteStatus === 'loading'
-            ? 'Loading…'
-            : 'Auto-saves';
-
-  /* -------------------------------- Tasks ---------------------------------- */
-
-  function replaceTasksForDate(date: string, nextForDate: PlanningTask[]) {
-    setTasks((current) =>
-      [...current.filter((task) => task.date !== date), ...nextForDate].sort(compareTasks)
-    );
-  }
-
-  async function addTask(date: string, title: string, clearDraft: (value: string) => void, key: string) {
-    const clean = title.trim();
-    if (!clean || taskBusy !== null) return;
-    setTaskBusy(key);
-    try {
-      const response = await api<{ task: PlanningTask }>('/api/tasks', {
-        method: 'POST',
-        body: { date, title: clean },
-      });
-      setTasks((current) => [...current, response.task].sort(compareTasks));
-      clearDraft('');
-    } catch (error) {
-      notify(errorMessage(error), 'error');
-    } finally {
-      setTaskBusy(null);
-    }
-  }
-
-  async function toggleTask(task: PlanningTask) {
-    if (taskBusy !== null) return;
-    setTaskBusy(`toggle-${task.id}`);
-    try {
-      const response = await api<{ task: PlanningTask }>(`/api/tasks/${task.id}`, {
-        method: 'PUT',
-        body: { done: !task.done },
-      });
-      setTasks((current) => current.map((entry) => (entry.id === task.id ? response.task : entry)).sort(compareTasks));
-    } catch (error) {
-      notify(errorMessage(error), 'error');
-    } finally {
-      setTaskBusy(null);
-    }
-  }
-
-  async function deleteTask(task: PlanningTask) {
-    if (taskBusy !== null) return;
-    setTaskBusy(`delete-${task.id}`);
-    try {
-      await api<{ ok: boolean }>(`/api/tasks/${task.id}`, { method: 'DELETE' });
-      setTasks((current) => current.filter((entry) => entry.id !== task.id));
-    } catch (error) {
-      notify(errorMessage(error), 'error');
-    } finally {
-      setTaskBusy(null);
-    }
-  }
-
-  async function moveTomorrowTask(index: number, direction: -1 | 1) {
-    if (taskBusy !== null) return;
-    const targetIndex = index + direction;
-    if (targetIndex < 0 || targetIndex >= tomorrowTasks.length) return;
-    const ordered = [...tomorrowTasks];
-    const [moved] = ordered.splice(index, 1);
-    ordered.splice(targetIndex, 0, moved);
-    const optimistic = ordered.map((task, position) => ({ ...task, position }));
-    replaceTasksForDate(tomorrowDate, optimistic);
-    setTaskBusy(`move-${moved.id}`);
-    try {
-      const response = await api<{ date: string; tasks: PlanningTask[] }>('/api/tasks/reorder', {
-        method: 'PUT',
-        body: { date: tomorrowDate, ids: ordered.map((task) => task.id) },
-      });
-      replaceTasksForDate(tomorrowDate, response.tasks);
-    } catch (error) {
-      notify(errorMessage(error), 'error');
-      setTaskRefresh((value) => value + 1);
-    } finally {
-      setTaskBusy(null);
-    }
-  }
-
-  async function carryForward() {
-    if (taskBusy !== null || unfinishedToday === 0) return;
-    setTaskBusy('carry');
-    try {
-      const response = await api<{ added: number; skipped: number; tasks: PlanningTask[] }>('/api/tasks/carry', {
-        method: 'POST',
-        body: { fromDate: selectedDate, toDate: tomorrowDate },
-      });
-      setTasks(response.tasks.slice().sort(compareTasks));
-      if (response.added > 0) {
-        notify(
-          `${response.added} unfinished ${response.added === 1 ? 'task' : 'tasks'} carried to tomorrow.`,
-          'success'
-        );
-      } else {
-        notify('Those unfinished tasks are already on tomorrow’s list.', 'default');
-      }
-    } catch (error) {
-      notify(errorMessage(error), 'error');
-    } finally {
-      setTaskBusy(null);
-    }
-  }
-
   const tomorrowForEvent = selectedDate.slice(0, 7) === monthCursor.slice(0, 7) ? selectedDate : monthCursor;
 
   return (
@@ -1269,8 +1006,8 @@ export function PlanningPage({ day, selectedDate, onDayUpdate, onSelectDate }: P
           <p className="eyebrow">{formatMediumDate(selectedDate)}</p>
           <h1 className="page-title">Plan your week.</h1>
           <p className="page-subtitle">
-            Block your hours on a weekly grid, keep events and deadlines on the month, and set tomorrow&apos;s top
-            tasks.
+            Block your hours on a weekly grid, keep events and deadlines on the month, and run your tasks and
+            weekly wins right beside the grid.
           </p>
         </div>
         <div className="planner-head-right">
@@ -1307,13 +1044,14 @@ export function PlanningPage({ day, selectedDate, onDayUpdate, onSelectDate }: P
               <span className="page-stat-label">planned</span>
             </div>
             <div className="page-stat">
-              <span className="page-stat-value">{tomorrowTasks.length}</span>
+              <span className="page-stat-value">{tomorrowTaskCount}</span>
               <span className="page-stat-label">tomorrow tasks</span>
             </div>
           </div>
         </div>
       </div>
 
+      <div className={`planning-workspace ${view === 'week' ? 'is-week' : 'is-month'}`}>
       <section className="card planner-card" aria-labelledby="planner-title">
         {view === 'week' ? (
           <>
@@ -1559,251 +1297,28 @@ export function PlanningPage({ day, selectedDate, onDayUpdate, onSelectDate }: P
         )}
       </section>
 
-      <section className="card scratchpad-card" aria-labelledby="scratchpad-title">
-        <div className="card-head">
-          <div className="card-title-wrap">
-            <span className="card-icon" aria-hidden="true">
-              <StickyNote size={17} />
-            </span>
-            <div>
-              <h2 id="scratchpad-title" className="card-title">
-                Scratchpad
-              </h2>
-              <p className="card-sub">Quick notes, brain-dumps and reminders. Every change saves to your profile.</p>
-            </div>
-          </div>
-          <span className="scratchpad-status" data-state={noteStatus} role="status" aria-live="polite">
-            {noteStatus === 'saving' || noteStatus === 'dirty' || noteStatus === 'loading' ? (
-              <Loader2 size={12} className="spin" aria-hidden="true" />
-            ) : noteStatus === 'saved' ? (
-              <Check size={12} aria-hidden="true" />
-            ) : null}
-            {noteStatusLabel}
-            {noteStatus === 'saved' && noteSavedAt ? (
-              <span className="scratchpad-time">
-                {new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' }).format(new Date(noteSavedAt))}
-              </span>
-            ) : null}
-          </span>
-        </div>
-        {noteStatus === 'loading' ? (
-          <div className="scratchpad-loading" role="status">
-            <Loader2 size={15} className="spin" aria-hidden="true" />
-            Loading your notes…
-          </div>
-        ) : (
-          <textarea
-            className="scratchpad-input"
-            value={noteText}
-            onChange={(event) => handleNoteChange(event.target.value)}
-            onBlur={() => void flushNotes()}
-            placeholder="Brain-dump here… ideas, reminders, anything you want to remember."
-            aria-label="Scratchpad notes"
-            maxLength={20000}
-            rows={6}
-          />
-        )}
-        {noteStatus === 'error' && noteError && (
-          <div className="scratchpad-error" role="alert">
-            <span>{noteError}</span>
-            <button type="button" className="btn btn-secondary btn-sm" onClick={() => void flushNotes()}>
-              <RotateCw size={13} aria-hidden="true" />
-              Try again
-            </button>
-          </div>
-        )}
-      </section>
+        <TaskManager
+          selectedDate={selectedDate}
+          today={today}
+          weekStart={weekStart}
+          weekDays={weekDays}
+          onSelectDate={onSelectDate}
+          onDayUpdate={onDayUpdate}
+          onScheduleTask={scheduleTask}
+          onCounts={handleTaskCounts}
+        />
+      </div>
 
-      <section className="card tomorrow-card" aria-labelledby="tomorrow-title">
-        <div className="card-head">
-          <div className="card-title-wrap">
-            <span className="card-icon" aria-hidden="true">
-              <ListChecks size={17} />
-            </span>
-            <div>
-              <h2 id="tomorrow-title" className="card-title">
-                Tomorrow plan
-              </h2>
-              <p className="card-sub">
-                Top tasks for {formatLongDate(tomorrowDate)}. Put the most important one first.
-              </p>
-            </div>
-          </div>
-          {tomorrowTasks.length > 0 && (
-            <span className="count-pill">
-              {tomorrowTasks.length} {tomorrowTasks.length === 1 ? 'task' : 'tasks'}
-            </span>
-          )}
-        </div>
-
-        {tasksError && (
-          <div className="planner-inline-error" role="alert">
-            <span>{tasksError}</span>
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={() => setTaskRefresh((value) => value + 1)}
-            >
-              <RotateCw size={14} aria-hidden="true" />
-              Try again
-            </button>
-          </div>
-        )}
-
-        <div className="tomorrow-grid">
-          <div className="task-panel">
-            <div className="task-panel-head">
-              <div>
-                <h3 className="task-panel-title">Today</h3>
-                <p className="task-panel-date">{formatMediumDate(selectedDate)}</p>
-              </div>
-              <span className="task-count">
-                {todayTasks.filter((task) => task.done).length}/{todayTasks.length} done
-              </span>
-            </div>
-            <form
-              className="task-add-form"
-              onSubmit={(event) => {
-                event.preventDefault();
-                void addTask(selectedDate, todayDraft, setTodayDraft, 'add-today');
-              }}
-              noValidate
-            >
-              <label className="task-add-field">
-                <Plus size={14} aria-hidden="true" />
-                <input
-                  type="text"
-                  value={todayDraft}
-                  onChange={(event) => setTodayDraft(event.target.value)}
-                  placeholder="Add a task for today"
-                  aria-label="New task for today"
-                  maxLength={100}
-                  disabled={taskBusy === 'add-today'}
-                />
-              </label>
-              <button
-                type="submit"
-                className="btn btn-secondary btn-sm"
-                disabled={taskBusy !== null || !todayDraft.trim()}
-              >
-                Add
-              </button>
-            </form>
-            {tasksLoading ? (
-              <p className="task-empty">
-                <Loader2 size={14} className="spin" aria-hidden="true" /> Loading tasks…
-              </p>
-            ) : todayTasks.length === 0 ? (
-              <p className="task-empty">No tasks for today yet.</p>
-            ) : (
-              <ul className="task-list">
-                {todayTasks.map((task) => (
-                  <TaskItem
-                    key={task.id}
-                    task={task}
-                    index={0}
-                    showPriority={false}
-                    disabled={taskBusy !== null}
-                    onToggle={(entry) => void toggleTask(entry)}
-                    onDelete={(entry) => void deleteTask(entry)}
-                    onMove={() => undefined}
-                  />
-                ))}
-              </ul>
-            )}
-          </div>
-
-          <div className="task-panel task-panel-tomorrow">
-            <div className="task-panel-head">
-              <div>
-                <h3 className="task-panel-title">Tomorrow</h3>
-                <p className="task-panel-date">{formatLongDate(tomorrowDate)}</p>
-              </div>
-              <span className="task-count">
-                {tomorrowTasks.length} {tomorrowTasks.length === 1 ? 'priority' : 'priorities'}
-              </span>
-            </div>
-            <form
-              className="task-add-form"
-              onSubmit={(event) => {
-                event.preventDefault();
-                void addTask(tomorrowDate, tomorrowDraft, setTomorrowDraft, 'add-tomorrow');
-              }}
-              noValidate
-            >
-              <label className="task-add-field">
-                <Plus size={14} aria-hidden="true" />
-                <input
-                  type="text"
-                  value={tomorrowDraft}
-                  onChange={(event) => setTomorrowDraft(event.target.value)}
-                  placeholder="Add a top task for tomorrow"
-                  aria-label="New task for tomorrow"
-                  maxLength={100}
-                  disabled={taskBusy === 'add-tomorrow'}
-                />
-              </label>
-              <button
-                type="submit"
-                className="btn btn-secondary btn-sm"
-                disabled={taskBusy !== null || !tomorrowDraft.trim()}
-              >
-                Add
-              </button>
-            </form>
-            {tasksLoading ? (
-              <p className="task-empty">
-                <Loader2 size={14} className="spin" aria-hidden="true" /> Loading tasks…
-              </p>
-            ) : tomorrowTasks.length === 0 ? (
-              <p className="task-empty">No top tasks yet. Add one or two things that would make tomorrow feel good.</p>
-            ) : (
-              <ol className="task-list task-list-priority">
-                {tomorrowTasks.map((task, index) => (
-                  <TaskItem
-                    key={task.id}
-                    task={task}
-                    index={index}
-                    showPriority
-                    disabled={taskBusy !== null}
-                    onToggle={(entry) => void toggleTask(entry)}
-                    onDelete={(entry) => void deleteTask(entry)}
-                    onMove={(fromIndex, direction) => void moveTomorrowTask(fromIndex, direction)}
-                  />
-                ))}
-              </ol>
-            )}
-          </div>
-        </div>
-
-        <div className="tomorrow-foot">
-          <p className="tomorrow-foot-text">
-            {unfinishedToday > 0
-              ? `${unfinishedToday} unfinished ${unfinishedToday === 1 ? 'task' : 'tasks'} on today’s list. Carry them forward without retyping.`
-              : 'No unfinished tasks on today’s list. Tick off today’s work or add tomorrow’s top tasks.'}
-          </p>
-          <button
-            type="button"
-            className="btn btn-primary btn-sm"
-            onClick={() => void carryForward()}
-            disabled={taskBusy !== null || unfinishedToday === 0 || tasksLoading}
-          >
-            {taskBusy === 'carry' ? (
-              <Loader2 size={14} className="spin" aria-hidden="true" />
-            ) : (
-              <ArrowRight size={14} aria-hidden="true" />
-            )}
-            Carry unfinished forward
-          </button>
-        </div>
-      </section>
+      <ScratchpadCard variant="planning" />
 
       <Modal
         open={blockDraft !== null}
         title={blockDraft?.id !== null && blockDraft !== null ? 'Edit time block' : 'Add time block'}
         description={
           blockDraft
-            ? `${formatLongDate(blockDraft.date)} · blocks can run from 06:00 to 23:00.`
+            ? blockDraft.fromTask && blockDraft.id === null
+              ? `${formatLongDate(blockDraft.date)} · from your task list. Check the time and category, then save.`
+              : `${formatLongDate(blockDraft.date)} · blocks can run from 06:00 to 23:00.`
             : undefined
         }
         onClose={() => {

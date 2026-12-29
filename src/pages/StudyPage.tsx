@@ -19,6 +19,7 @@ import {
 import { api, errorMessage } from '../api';
 import { playCompletionChime, primeCompletionChime } from '../lib/chime';
 import { Modal } from '../components/Modal';
+import { ScratchpadCard } from '../components/ScratchpadCard';
 import { StudyReflectionModal, type ReflectionPrompt } from '../components/StudyReflectionModal';
 import { StudySounds } from '../components/StudySounds';
 import { SubjectsModal } from '../components/SubjectsModal';
@@ -883,6 +884,8 @@ export function StudyPage({ day, selectedDate, onDayUpdate, userId }: StudyPageP
           </div>
 
           <div className="study-side">
+            <ScratchpadCard variant="study" />
+
             <section className="card target-card" aria-labelledby="target-title">
               <div className="card-head">
                 <div className="card-title-wrap">

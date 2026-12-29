@@ -15,14 +15,14 @@ import {
 import { api, errorMessage } from '../api';
 import type { PublicConfig, Theme, User as UserType } from '../types';
 import { LogoMark } from '../components/Logo';
-import { ThemeToggle } from '../components/ThemeToggle';
+import { ThemeSelector } from '../components/ThemeSelector';
 import { WAITLIST_URL } from '../lib/landing';
 import { LandingPage } from './LandingPage';
 
 interface LoginPageProps {
   theme: Theme;
   config: PublicConfig | null;
-  onToggleTheme: () => void;
+  onThemeChange: (theme: Theme) => void;
   onLogin: (user: UserType) => void;
 }
 
@@ -81,7 +81,7 @@ function PasswordInput({
   );
 }
 
-export function LoginPage({ theme, config, onToggleTheme, onLogin }: LoginPageProps) {
+export function LoginPage({ theme, config, onThemeChange, onLogin }: LoginPageProps) {
   const [mode, setMode] = useState<AuthMode>('landing');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -162,7 +162,7 @@ export function LoginPage({ theme, config, onToggleTheme, onLogin }: LoginPagePr
           <span className="brand-name">Cadence</span>
           <span className="brand-tag">OS</span>
         </div>
-        <ThemeToggle theme={theme} onToggle={onToggleTheme} />
+        <ThemeSelector theme={theme} onChange={onThemeChange} />
       </div>
 
       <div className="login-shell">

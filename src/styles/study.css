@@ -2,9 +2,41 @@
    Study & Focus page: timer, subjects, focus sounds, backgrounds
    ========================================================================== */
 
-:root[data-theme='light'] {
-  --subj-sage: #4f7f68;
-  --subj-sage-soft: #e8f0eb;
+:root,
+:root[data-theme='obsidian'] {
+  --subj-sage: #9db49b;
+  --subj-sage-soft: #1c271c;
+  --subj-sky: #8aa9c7;
+  --subj-sky-soft: #1a2430;
+  --subj-amber: #d4a05a;
+  --subj-amber-soft: #2a2318;
+  --subj-violet: #b1a1dd;
+  --subj-violet-soft: #242033;
+  --subj-slate: #a2adba;
+  --subj-slate-soft: #20252b;
+  --subj-clay: #cf9a80;
+  --subj-clay-soft: #2c211c;
+
+  --study-card-glass: rgba(23, 23, 20, 0.82);
+  --rain-bg: linear-gradient(180deg, #10151a 0%, #121a20 55%, #0b1115 100%);
+  --rain-drop: rgba(186, 212, 228, 0.4);
+  --rain-glass: rgba(255, 255, 255, 0.08);
+  --lofi-bg-a: #1a1410;
+  --lofi-bg-b: #2a1e15;
+  --lofi-bg-c: #3a2819;
+  --lofi-window: rgba(236, 192, 132, 0.16);
+  --lofi-lamp: rgba(232, 158, 76, 0.3);
+  --lofi-dust: rgba(240, 208, 160, 0.7);
+  --night-bg: linear-gradient(180deg, #0c1118 0%, #101722 58%, #0b1017 100%);
+  --night-star: rgba(214, 226, 248, 0.55);
+  --night-star-bright: rgba(238, 244, 255, 0.9);
+  --night-moon: rgba(208, 220, 240, 0.16);
+  --night-moon-line: rgba(208, 220, 240, 0.26);
+}
+
+:root[data-theme='paper'] {
+  --subj-sage: #4a6349;
+  --subj-sage-soft: #e8eee6;
   --subj-sky: #4a7699;
   --subj-sky-soft: #e8f0f6;
   --subj-amber: #a8762f;
@@ -16,7 +48,7 @@
   --subj-clay: #9a6148;
   --subj-clay-soft: #f4ebe5;
 
-  --study-card-glass: rgba(255, 255, 255, 0.84);
+  --study-card-glass: rgba(255, 255, 255, 0.86);
   --rain-bg: linear-gradient(180deg, #e9eef2 0%, #dfe6ea 55%, #d3dde2 100%);
   --rain-drop: rgba(72, 98, 118, 0.4);
   --rain-glass: rgba(255, 255, 255, 0.55);
@@ -33,31 +65,31 @@
   --night-moon-line: rgba(160, 178, 200, 0.45);
 }
 
-:root[data-theme='dark'] {
-  --subj-sage: #8cb7a0;
-  --subj-sage-soft: #1b2a22;
-  --subj-sky: #8aa9c7;
-  --subj-sky-soft: #1a2430;
-  --subj-amber: #d4a05a;
-  --subj-amber-soft: #2a2318;
-  --subj-violet: #b1a1dd;
-  --subj-violet-soft: #242033;
-  --subj-slate: #a2adba;
-  --subj-slate-soft: #20252b;
-  --subj-clay: #cf9a80;
-  --subj-clay-soft: #2c211c;
+:root[data-theme='slate'] {
+  --subj-sage: #8fb3a8;
+  --subj-sage-soft: #192823;
+  --subj-sky: #8fb0d0;
+  --subj-sky-soft: #18232e;
+  --subj-amber: #d0a165;
+  --subj-amber-soft: #28231b;
+  --subj-violet: #aea6dd;
+  --subj-violet-soft: #222333;
+  --subj-slate: #a3b0bd;
+  --subj-slate-soft: #1f262c;
+  --subj-clay: #cf9a85;
+  --subj-clay-soft: #2b2120;
 
-  --study-card-glass: rgba(22, 22, 21, 0.82);
-  --rain-bg: linear-gradient(180deg, #10151a 0%, #121a20 55%, #0b1115 100%);
+  --study-card-glass: rgba(24, 27, 30, 0.82);
+  --rain-bg: linear-gradient(180deg, #0f1418 0%, #111a20 55%, #0b1115 100%);
   --rain-drop: rgba(186, 212, 228, 0.4);
   --rain-glass: rgba(255, 255, 255, 0.08);
-  --lofi-bg-a: #1a1410;
-  --lofi-bg-b: #2a1e15;
-  --lofi-bg-c: #3a2819;
-  --lofi-window: rgba(236, 192, 132, 0.16);
-  --lofi-lamp: rgba(232, 158, 76, 0.3);
-  --lofi-dust: rgba(240, 208, 160, 0.7);
-  --night-bg: linear-gradient(180deg, #0c1118 0%, #101722 58%, #0b1017 100%);
+  --lofi-bg-a: #181412;
+  --lofi-bg-b: #241d17;
+  --lofi-bg-c: #33271d;
+  --lofi-window: rgba(230, 194, 142, 0.15);
+  --lofi-lamp: rgba(226, 160, 86, 0.28);
+  --lofi-dust: rgba(236, 210, 170, 0.65);
+  --night-bg: linear-gradient(180deg, #0c1015 0%, #10161f 58%, #0b1016 100%);
   --night-star: rgba(214, 226, 248, 0.55);
   --night-star-bright: rgba(238, 244, 255, 0.9);
   --night-moon: rgba(208, 220, 240, 0.16);
@@ -769,7 +801,7 @@
   color: var(--faint);
 }
 .sound-value.is-on {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .sound-slider,
 .music-volume input {

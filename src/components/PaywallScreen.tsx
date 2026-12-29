@@ -2,19 +2,19 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Loader2, LockKeyhole, LogOut, RefreshCw } from 'lucide-react';
 import { LogoMark } from './Logo';
 import { PricingPanel } from './PricingPanel';
-import { ThemeToggle } from './ThemeToggle';
+import { ThemeSelector } from './ThemeSelector';
 import { useToast } from './Toast';
 import { useBilling, useCheckout } from '../hooks/useBilling';
 import type { Theme, User } from '../types';
 
 interface PaywallScreenProps {
   theme: Theme;
-  onToggleTheme: () => void;
+  onThemeChange: (theme: Theme) => void;
   onLogout: () => void;
   onRefreshUser: () => Promise<User | null>;
 }
 
-export function PaywallScreen({ theme, onToggleTheme, onLogout, onRefreshUser }: PaywallScreenProps) {
+export function PaywallScreen({ theme, onThemeChange, onLogout, onRefreshUser }: PaywallScreenProps) {
   const { notify } = useToast();
   const { billing, loading, error, reload } = useBilling(true);
   const { busyPlan, choosePlan } = useCheckout({ onRefresh: reload });
@@ -70,7 +70,7 @@ export function PaywallScreen({ theme, onToggleTheme, onLogout, onRefreshUser }:
             <LogOut size={14} aria-hidden="true" />
             Sign out
           </button>
-          <ThemeToggle theme={theme} onToggle={onToggleTheme} />
+          <ThemeSelector theme={theme} onChange={onThemeChange} />
         </div>
       </div>
 

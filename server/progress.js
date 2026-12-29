@@ -21,9 +21,25 @@ export function computeProgress(input) {
     nutritionMeals,
     nutritionTotals,
     workoutSession,
+    tasks,
   } = input;
 
   const components = [];
+
+  // Tasks: share of the tasks planned for this day that are ticked. Only counted when
+  // the day has at least one task, so days without a task list work as before.
+  const dayTasks = Array.isArray(tasks) ? tasks : [];
+  if (dayTasks.length > 0) {
+    const done = dayTasks.filter((task) => task.done).length;
+    components.push({
+      key: 'tasks',
+      label: 'Tasks',
+      active: true,
+      value: done / dayTasks.length,
+      met: done === dayTasks.length,
+      detail: `${done}/${dayTasks.length} done`,
+    });
+  }
 
   // Habits: share of today's habits that are ticked.
   if (habits.length > 0) {

@@ -1145,7 +1145,7 @@ function WeeklyWrapCard({
       {analysisLoading && (
         <div className="an-coach an-coach-loading" role="status">
           <Loader2 size={16} className="spin" aria-hidden="true" />
-          <span>Reading your week, your reflection logs and your patterns…</span>
+          <span>Reading your week, your reflection logs, evening check-ins and your patterns…</span>
         </div>
       )}
       {!analysisLoading && analysisError && (
@@ -1178,6 +1178,9 @@ function WeeklyWrapCard({
             {analysis.historyUsed
               ? ` · ${analysis.weeksWithData} weeks of history used`
               : ' · add 2+ weeks of data for long-term patterns'}
+            {analysis.checkinsUsed > 0
+              ? ` · ${analysis.checkinsUsed} evening ${analysis.checkinsUsed === 1 ? 'check-in' : 'check-ins'} used`
+              : ''}
           </p>
           <div className="an-coach-grid">
             <div className="an-coach-block is-wins">

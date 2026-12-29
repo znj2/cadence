@@ -43,6 +43,50 @@ const DEMO_SETTINGS = {
   companionType: 'shiba',
 };
 
+/* Showcase rows for the weekly wins and evening check-in features. */
+const DEMO_WEEKLY_WINS = [
+  ['Finish the calculus problem set', true],
+  ['Send the thesis outline to my supervisor', false],
+  ['Five gym sessions and lights out by 11', false],
+];
+
+const DEMO_EVENING_CHECKINS = [
+  [6, 4, 'Two deep work blocks before lunch. Phone stayed in the drawer.'],
+  [5, 3, 'Slow start after a short night. The timed past paper saved the day.'],
+  [4, 5, 'Best focus of the week — calculus finally clicked.'],
+  [3, 4, 'Gym in the morning set up a calm afternoon.'],
+  [2, 2, 'Too much scrolling after dinner. Start with the thesis outline tomorrow.'],
+  [1, 4, 'Library session with Priya. Fewer tab switches without my phone.'],
+  [0, 4, 'Strong day. Tomorrow: finish the problem set before the gym.'],
+];
+
+// Existing demo workspaces seeded before weekly wins and evening check-ins existed get
+// those showcase rows once. Only runs for the demo account, and only when both tables
+// are empty for it, so nothing a person entered is ever overwritten.
+export function backfillDemoShowcase(db, userId, today) {
+  const winCount = Number(db.prepare('SELECT COUNT(*) AS count FROM weekly_wins WHERE user_id = ?').get(userId)?.count || 0);
+  const checkinCount = Number(
+    db.prepare('SELECT COUNT(*) AS count FROM day_checkins WHERE user_id = ?').get(userId)?.count || 0
+  );
+  if (winCount > 0 || checkinCount > 0) return false;
+  const now = new Date().toISOString();
+  const weekStart = addDays(today, -((weekdayFor(today) + 6) % 7));
+  const insertWin = db.prepare(
+    'INSERT INTO weekly_wins (user_id, week_start, position, title, done, updated_at) VALUES (?, ?, ?, ?, ?, ?)'
+  );
+  DEMO_WEEKLY_WINS.forEach(([title, done], position) => {
+    insertWin.run(userId, weekStart, position, title, done ? 1 : 0, now);
+  });
+  const insertCheckin = db.prepare(
+    'INSERT INTO day_checkins (user_id, date, mood, note, updated_at) VALUES (?, ?, ?, ?, ?)'
+  );
+  for (const [offset, mood, note] of DEMO_EVENING_CHECKINS) {
+    const date = addDays(today, -offset);
+    insertCheckin.run(userId, date, mood, note, `${date}T21:45:00.000Z`);
+  }
+  return true;
+}
+
 function addDays(dateKey, delta) {
   const [year, month, day] = dateKey.split('-').map(Number);
   return new Date(Date.UTC(year, month - 1, day + delta)).toISOString().slice(0, 10);
@@ -457,7 +501,10 @@ const USER_TABLES = [
   'study_sessions',
   'study_subjects',
   'calendar_events',
+  'task_series',
   'planning_tasks',
+  'weekly_wins',
+  'day_checkins',
   'planning_blocks',
   'workout_plans',
   'workout_sessions',
@@ -796,6 +843,23 @@ export function seedDemoWorkspace(db, userId, today) {
     ].join('\n'),
     now
   );
+
+  /* Weekly wins: three things that would make this week a win */
+  const insertWin = db.prepare(
+    'INSERT INTO weekly_wins (user_id, week_start, position, title, done, updated_at) VALUES (?, ?, ?, ?, ?, ?)'
+  );
+  DEMO_WEEKLY_WINS.forEach(([title, done], position) => {
+    insertWin.run(userId, weekStart, position, title, done ? 1 : 0, now);
+  });
+
+  /* Evening check-ins: a mood score and one honest line for each of the last seven days */
+  const insertCheckin = db.prepare(
+    'INSERT INTO day_checkins (user_id, date, mood, note, updated_at) VALUES (?, ?, ?, ?, ?)'
+  );
+  for (const [offset, mood, note] of DEMO_EVENING_CHECKINS) {
+    const date = addDays(today, -offset);
+    insertCheckin.run(userId, date, mood, note, `${date}T21:45:00.000Z`);
+  }
 
   /* Companion: reward history, unlocks and what it is wearing now */
   const insertReward = db.prepare(

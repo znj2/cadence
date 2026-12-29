@@ -71,6 +71,105 @@ export function startOfWeek(dateKey) {
   return addDays(dateKey, -offset);
 }
 
+/* --------------------------- Tasks: repeating series ----------------------- */
+
+const TASK_WEEKDAYS = [0, 1, 2, 3, 4, 5, 6];
+
+// Returns a sorted list of unique weekday numbers (0 = Sunday … 6 = Saturday), or null when invalid.
+export function normalizeRepeatDays(value) {
+  if (!Array.isArray(value) || value.length > 7) return null;
+  const days = [];
+  for (const item of value) {
+    const day = typeof item === 'number' ? item : Number(item);
+    if (!Number.isInteger(day) || !TASK_WEEKDAYS.includes(day)) return null;
+    if (!days.includes(day)) days.push(day);
+  }
+  return days.sort((a, b) => a - b);
+}
+
+export function parseRepeatDays(raw) {
+  if (Array.isArray(raw)) return normalizeRepeatDays(raw) ?? [];
+  try {
+    const parsed = JSON.parse(raw || '[]');
+    return normalizeRepeatDays(parsed) ?? [];
+  } catch {
+    return [];
+  }
+}
+
+export function taskFromRow(row) {
+  const seriesId = row.series_id ?? null;
+  return {
+    id: row.id,
+    date: row.plan_date,
+    title: row.title,
+    position: row.position,
+    done: Number(row.done) === 1,
+    seriesId,
+    repeatDays: seriesId === null ? [] : parseRepeatDays(row.repeat_days),
+  };
+}
+
+// A repeating task is a series row plus one task row per matching day. This fills in any
+// missing days in the range, so each day has its own tick, carry-forward and progress entry.
+export function materializeTaskSeries(userId, from, to) {
+  if (!from || !to || to < from) return;
+  const series = db
+    .prepare('SELECT id, title, days, start_date FROM task_series WHERE user_id = ? AND start_date <= ?')
+    .all(userId, to);
+  if (series.length === 0) return;
+  const existing = db.prepare(
+    'SELECT 1 AS found FROM planning_tasks WHERE user_id = ? AND series_id = ? AND plan_date = ?'
+  );
+  const maxPosition = db.prepare(
+    'SELECT COALESCE(MAX(position), -1) AS max FROM planning_tasks WHERE user_id = ? AND plan_date = ?'
+  );
+  const insert = db.prepare(
+    `INSERT OR IGNORE INTO planning_tasks (user_id, plan_date, title, position, done, series_id, created_at, updated_at)
+     VALUES (?, ?, ?, ?, 0, ?, ?, ?)`
+  );
+  const now = new Date().toISOString();
+  for (const entry of series) {
+    const days = parseRepeatDays(entry.days);
+    if (days.length === 0) continue;
+    const start = from > entry.start_date ? from : entry.start_date;
+    for (let date = start; date <= to; date = addDays(date, 1)) {
+      if (!days.includes(weekdayForDate(date))) continue;
+      if (existing.get(userId, entry.id, date)) continue;
+      const position = Number(maxPosition.get(userId, date).max) + 1;
+      insert.run(userId, date, entry.title, position, entry.id, now, now);
+    }
+  }
+}
+
+// Visible tasks for a date range, after filling in any repeating tasks due in that range.
+export function listTasks(userId, from, to) {
+  materializeTaskSeries(userId, from, to);
+  return db
+    .prepare(
+      `SELECT t.id, t.plan_date, t.title, t.position, t.done, t.series_id, s.days AS repeat_days
+       FROM planning_tasks t
+       LEFT JOIN task_series s ON s.id = t.series_id
+       WHERE t.user_id = ? AND t.plan_date BETWEEN ? AND ? AND t.hidden = 0
+       ORDER BY t.plan_date ASC, t.position ASC, t.id ASC`
+    )
+    .all(userId, from, to)
+    .map(taskFromRow);
+}
+
+/* ----------------------------- Evening check-in ---------------------------- */
+
+export function getCheckin(userId, date) {
+  const row = db
+    .prepare('SELECT date, mood, note, updated_at FROM day_checkins WHERE user_id = ? AND date = ?')
+    .get(userId, date);
+  if (!row) return null;
+  const mood = row.mood === null || row.mood === undefined ? null : Number(row.mood);
+  const note = row.note || '';
+  if (mood === null && !note) return null;
+  return { date: row.date, mood, note, updatedAt: row.updated_at };
+}
+
 function round1(value) {
   return Math.round(Number(value) * 10) / 10;
 }
@@ -302,6 +401,10 @@ export function buildDay(userId, date) {
     .all(userId, date)
     .map((row) => ({ ...row }));
 
+  // Repeating tasks fill in for any matching day before the list and progress are read.
+  const tasks = listTasks(userId, date, date);
+  const checkin = getCheckin(userId, date);
+
   const weekday = weekdayForDate(date);
   const planRow = db
     .prepare('SELECT split_name, exercises FROM workout_plans WHERE user_id = ? AND weekday = ?')
@@ -389,6 +492,7 @@ export function buildDay(userId, date) {
       rest: restDay,
       scheduled: planExercises.length > 0 && !planRest,
     },
+    tasks,
   });
 
   return {
@@ -437,6 +541,8 @@ export function buildDay(userId, date) {
       totalExercises: sessionTotal,
     },
     blocks,
+    tasks,
+    checkin,
     progress,
     companion: getCompanion(userId),
   };
@@ -629,7 +735,9 @@ function dayHasData(day) {
     day.nutrition.entries.length > 0 ||
     day.workout.session.doneCount > 0 ||
     day.workout.session.hasLog ||
-    day.workout.session.manualRest
+    day.workout.session.manualRest ||
+    day.tasks.some((task) => task.done) ||
+    Boolean(day.checkin)
   );
 }
 
@@ -813,7 +921,9 @@ export function buildAnalytics(userId, endDate) {
       day.nutrition.entries.length > 0 ||
       day.workout.session.doneCount > 0 ||
       day.workout.session.hasLog ||
-      day.workout.session.manualRest;
+      day.workout.session.manualRest ||
+      day.tasks.some((task) => task.done) ||
+      Boolean(day.checkin);
     // Planned rest days repeat every week, so only real activity colors a day.
     cellsByDate.set(date, {
       date,
@@ -981,6 +1091,9 @@ export function buildStats(userId, end, days) {
       workoutName: day.workout.plan.name,
       blocksCount: day.blocks.length,
       bonusClaimed: day.companion.rewardedDates.includes(date),
+      tasksDone: day.tasks.filter((task) => task.done).length,
+      tasksTotal: day.tasks.length,
+      mood: day.checkin?.mood ?? null,
     });
 
     for (const habit of day.habits) {

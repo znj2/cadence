@@ -284,7 +284,7 @@
   color: var(--muted);
 }
 .fit-save-state svg {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .fit-session-add {
   display: flex;
@@ -951,7 +951,7 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  color: var(--accent);
+  color: var(--accent-text);
   font-weight: 550;
 }
 .nut-goals-edit {

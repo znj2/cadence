@@ -2,22 +2,32 @@
    Stats & Analytics page: heatmap, study donut, trends, fitness progression
    ========================================================================== */
 
-:root[data-theme='light'] {
-  --heat-0: #ecece6;
-  --heat-1: #d9e8dd;
-  --heat-2: #b6d5c0;
-  --heat-3: #8ebf9e;
-  --heat-4: #5f9c7c;
-  --heat-5: #3f6e58;
+:root,
+:root[data-theme='obsidian'] {
+  --heat-0: #23231f;
+  --heat-1: #1f2e22;
+  --heat-2: #2b4333;
+  --heat-3: #3d5b45;
+  --heat-4: #58765a;
+  --heat-5: #86a184;
 }
 
-:root[data-theme='dark'] {
-  --heat-0: #22221f;
-  --heat-1: #1f3328;
-  --heat-2: #2a4938;
-  --heat-3: #3a644c;
-  --heat-4: #5a8f70;
-  --heat-5: #8cb7a0;
+:root[data-theme='paper'] {
+  --heat-0: #ecebe4;
+  --heat-1: #dbe8dc;
+  --heat-2: #b9d4c1;
+  --heat-3: #90b89e;
+  --heat-4: #67937b;
+  --heat-5: #4a6349;
+}
+
+:root[data-theme='slate'] {
+  --heat-0: #21262a;
+  --heat-1: #1c2c2a;
+  --heat-2: #26403d;
+  --heat-3: #345752;
+  --heat-4: #4b736c;
+  --heat-5: #7ba79c;
 }
 
 .an-page {
@@ -506,7 +516,7 @@
   color: var(--ink);
 }
 .an-count-chip.is-done strong {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .an-count-chip.is-skipped strong {
   color: var(--amber);

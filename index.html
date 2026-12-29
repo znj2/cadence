@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-theme="light">
+<html lang="en" data-theme="obsidian">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
@@ -7,7 +7,7 @@
       name="description"
       content="Habits, 15-minute timeblocking, deep focus, workout splits, nutrition and screen-time control — one quiet place, built around your rhythm."
     />
-    <meta name="theme-color" content="#F5F5F2" />
+    <meta name="theme-color" content="#0F0F0D" />
     <meta name="application-name" content="Cadence" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -21,10 +21,14 @@
       (function () {
         try {
           var theme = localStorage.getItem('cadence-theme');
-          if (theme !== 'light' && theme !== 'dark') {
-            theme = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-          }
+          if (theme === 'dark') theme = 'obsidian';
+          else if (theme === 'light') theme = 'paper';
+          if (theme !== 'obsidian' && theme !== 'paper' && theme !== 'slate') theme = 'obsidian';
+          localStorage.setItem('cadence-theme', theme);
           document.documentElement.dataset.theme = theme;
+          var colors = { obsidian: '#0F0F0D', paper: '#F7F6F2', slate: '#111315' };
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute('content', colors[theme]);
         } catch (error) {}
       })();
     </script>

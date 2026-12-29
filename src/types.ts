@@ -1,5 +1,5 @@
 export type PageKey = 'overview' | 'planning' | 'study' | 'fitness' | 'stats';
-export type Theme = 'light' | 'dark';
+export type Theme = 'obsidian' | 'paper' | 'slate';
 export type PlanningCategory = 'deep' | 'study' | 'fitness' | 'personal' | 'break' | 'admin';
 
 export type AccountStatus = 'trial' | 'active_subscriber' | 'founder_lifetime';
@@ -78,6 +78,7 @@ export interface Settings {
 }
 
 export type ComponentKey =
+  | 'tasks'
   | 'habits'
   | 'water'
   | 'reading'
@@ -148,6 +149,21 @@ export interface PlanningTask {
   title: string;
   position: number;
   done: boolean;
+  seriesId: number | null;
+  repeatDays: number[];
+}
+
+export interface WeeklyWin {
+  position: number;
+  title: string;
+  done: boolean;
+}
+
+export interface EveningCheckin {
+  date: string;
+  mood: number | null;
+  note: string;
+  updatedAt?: string | null;
 }
 
 export interface PlanningBlock {
@@ -289,6 +305,7 @@ export interface WeeklyAnalysis {
   tips: string[];
   historyUsed: boolean;
   weeksWithData: number;
+  checkinsUsed: number;
   notice: string | null;
 }
 
@@ -443,6 +460,8 @@ export interface DayBundle {
     totalExercises: number;
   };
   blocks: PlanningBlock[];
+  tasks: PlanningTask[];
+  checkin: EveningCheckin | null;
   progress: Progress;
   companion: Companion;
 }
@@ -476,6 +495,9 @@ export interface DailyStat {
   workoutName: string;
   blocksCount: number;
   bonusClaimed: boolean;
+  tasksDone: number;
+  tasksTotal: number;
+  mood: number | null;
 }
 
 export interface HabitStat {

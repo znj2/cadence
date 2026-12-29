@@ -2,18 +2,18 @@ import { Menu } from 'lucide-react';
 import { PAGE_META } from '../nav';
 import type { PageKey, Theme } from '../types';
 import { DateSelector } from './DateSelector';
-import { ThemeToggle } from './ThemeToggle';
+import { ThemeSelector } from './ThemeSelector';
 
 interface TopbarProps {
   page: PageKey;
   date: string;
   theme: Theme;
   onDateChange: (date: string) => void;
-  onToggleTheme: () => void;
+  onThemeChange: (theme: Theme) => void;
   onOpenMenu: () => void;
 }
 
-export function Topbar({ page, date, theme, onDateChange, onToggleTheme, onOpenMenu }: TopbarProps) {
+export function Topbar({ page, date, theme, onDateChange, onThemeChange, onOpenMenu }: TopbarProps) {
   const meta = PAGE_META[page];
   return (
     <header className="topbar">
@@ -28,7 +28,7 @@ export function Topbar({ page, date, theme, onDateChange, onToggleTheme, onOpenM
       </div>
       <div className="topbar-actions">
         <DateSelector date={date} onChange={onDateChange} />
-        <ThemeToggle theme={theme} onToggle={onToggleTheme} />
+        <ThemeSelector theme={theme} onChange={onThemeChange} />
       </div>
     </header>
   );

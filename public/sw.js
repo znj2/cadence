@@ -1,5 +1,5 @@
 /* Cadence service worker: app-shell caching for installable, offline-tolerant use. */
-const CACHE = 'cadence-shell-v2';
+const CACHE = 'cadence-shell-v3';
 const SHELL = [
   '/',
   '/index.html',
