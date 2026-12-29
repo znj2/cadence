@@ -1,6 +1,7 @@
 import {
   BarChart3,
   CalendarRange,
+  Compass,
   Dumbbell,
   LayoutDashboard,
   Timer,
@@ -26,24 +27,31 @@ export const NAV_ITEMS: NavItem[] = [
   },
   {
     key: 'planning',
-    label: 'Planning',
+    label: 'Plan',
     shortLabel: 'Plan',
     description: 'Shape your time',
     icon: CalendarRange,
   },
   {
     key: 'study',
-    label: 'Study & Focus',
+    label: 'Focus',
     shortLabel: 'Focus',
     description: 'Deep work, timed',
     icon: Timer,
   },
   {
     key: 'fitness',
-    label: 'Fitness',
-    shortLabel: 'Fitness',
-    description: 'Weekly split and sessions',
+    label: 'Train & Fuel',
+    shortLabel: 'Train',
+    description: 'Weekly split, sessions and meals',
     icon: Dumbbell,
+  },
+  {
+    key: 'goals',
+    label: 'Goals & Vision',
+    shortLabel: 'Goals',
+    description: 'What you are working toward',
+    icon: Compass,
   },
   {
     key: 'stats',
@@ -56,8 +64,13 @@ export const NAV_ITEMS: NavItem[] = [
 
 export const PAGE_META: Record<PageKey, { eyebrow: string; title: string; subtitle: string }> = {
   overview: { eyebrow: 'Today', title: 'Overview', subtitle: 'Everything that matters today, in one calm place.' },
-  planning: { eyebrow: 'Time', title: 'Planning', subtitle: 'Give each hour a clear intention.' },
-  study: { eyebrow: 'Focus', title: 'Study & Focus', subtitle: 'Protect your attention. Let the timer hold the space.' },
-  fitness: { eyebrow: 'Body', title: 'Fitness', subtitle: 'A weekly split that moves with your life.' },
+  planning: { eyebrow: 'Time', title: 'Plan', subtitle: 'Give each hour a clear intention.' },
+  study: { eyebrow: 'Focus', title: 'Focus', subtitle: 'Protect your attention. Let the timer hold the space.' },
+  fitness: { eyebrow: 'Body', title: 'Train & Fuel', subtitle: 'A weekly split that moves with your life.' },
+  goals: {
+    eyebrow: 'Direction',
+    title: 'Goals & Vision',
+    subtitle: 'What you are working toward, and what keeps you inspired.',
+  },
   stats: { eyebrow: 'Patterns', title: 'Stats', subtitle: 'Small choices, seen from above.' },
 };

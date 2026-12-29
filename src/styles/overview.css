@@ -1136,6 +1136,22 @@
   flex-wrap: wrap;
   gap: 10px 14px;
 }
+.capsule-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.capsule-collapse-btn svg {
+  color: var(--muted);
+  transition: transform 0.18s ease;
+}
+.capsule-collapse-btn[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+.capsule-card .count-pill {
+  flex-shrink: 0;
+}
 .capsule-state {
   display: flex;
   align-items: center;

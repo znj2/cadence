@@ -62,7 +62,7 @@ export function PaywallScreen({ theme, onThemeChange, onLogout, onRefreshUser }:
       <div className="login-top paywall-top">
         <div className="brand login-brand">
           <LogoMark size={34} />
-          <span className="brand-name">Cadence</span>
+          <span className="brand-name">Cindell</span>
           <span className="brand-tag">OS</span>
         </div>
         <div className="paywall-top-actions">
@@ -120,7 +120,7 @@ export function PaywallScreen({ theme, onThemeChange, onLogout, onRefreshUser }:
         </div>
       </div>
 
-      <p className="login-foot">Cadence · A calmer way to run your day.</p>
+      <p className="login-foot">Cindell · A calmer way to run your day.</p>
     </div>
   );
 }

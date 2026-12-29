@@ -16,7 +16,7 @@ export function PricingScreen({ open, onClose }: PricingScreenProps) {
       open={open}
       size="lg"
       title="Plans & pricing"
-      description="Unlock every part of Cadence. Your workspace and your data stay yours."
+      description="Unlock every part of Cindell. Your workspace and your data stay yours."
       onClose={onClose}
     >
       <PricingPanel

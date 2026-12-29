@@ -282,7 +282,7 @@ export async function createCheckoutSession(user, plan, origin) {
     params.set('line_items[0][price_data][unit_amount]', String(plan.amount));
     params.set('line_items[0][price_data][recurring][interval]', plan.interval);
     params.set('line_items[0][price_data][recurring][interval_count]', String(plan.intervalCount));
-    params.set('line_items[0][price_data][product_data][name]', `Cadence — ${plan.name}`);
+    params.set('line_items[0][price_data][product_data][name]', `Cindell — ${plan.name}`);
   }
 
   const response = await fetch('https://api.stripe.com/v1/checkout/sessions', {

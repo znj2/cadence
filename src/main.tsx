@@ -9,6 +9,7 @@ import './styles/companion.css';
 import './styles/planning.css';
 import './styles/study.css';
 import './styles/fitness.css';
+import './styles/goals.css';
 import './styles/stats.css';
 import './styles/billing.css';
 import './styles/landing.css';

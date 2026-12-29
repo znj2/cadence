@@ -84,7 +84,7 @@ export const QUOTES = [
 
 const LIB_PREFIX = 'lib:';
 
-const AI_SYSTEM_PROMPT = `You write ONE original, sharp, high-drive quote for Cadence, a student's discipline and study app.
+const AI_SYSTEM_PROMPT = `You write ONE original, sharp, high-drive quote for Cindell, a student's discipline and study app.
 Themes: discipline, relentless work ethic, outworking the competition, and becoming your strongest self.
 Sound direct, hard, and fresh. No cheesy cliches, no rhyming slogans, no poster slogans about grinding or champions, no famous quotes, and no attribution.
 Write 1 or 2 short sentences. Use 24 words or fewer.

@@ -164,7 +164,7 @@ export function StudyPage({ day, selectedDate, onDayUpdate, userId }: StudyPageP
   const endAtRef = useRef(0);
   const stopStartRef = useRef(0);
   const finishGuard = useRef(false);
-  const baseTitleRef = useRef(typeof document !== 'undefined' ? document.title : 'Cadence — Personal OS');
+  const baseTitleRef = useRef(typeof document !== 'undefined' ? document.title : 'Cindell — Personal OS');
 
   const [background, setBackground] = useState<StudyBackground>(() => {
     try {

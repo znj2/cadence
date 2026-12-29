@@ -1,10 +1,13 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   Apple,
   ArrowLeftRight,
   Bookmark,
   BookmarkPlus,
+  CalendarDays,
   Check,
+  ChevronLeft,
+  ChevronRight,
   Dumbbell,
   Flame,
   Leaf,
@@ -13,18 +16,24 @@ import {
   Plus,
   RotateCw,
   SlidersHorizontal,
+  Sparkles,
   Target,
   Trash2,
   UtensilsCrossed,
+  X,
 } from 'lucide-react';
 import { api, errorMessage } from '../api';
 import { GoalModals } from '../components/GoalModals';
 import { Modal } from '../components/Modal';
 import { useToast } from '../components/Toast';
 import {
+  addDaysKey,
   formatMediumDate,
+  formatMonthDay,
   formatNum,
   isToday,
+  startOfWeekMonday,
+  todayKey,
   WEEKDAY_LONG,
   WEEKDAY_ORDER,
   WEEKDAY_SHORT,
@@ -39,6 +48,9 @@ import type {
   FoodEntry,
   FoodEntryResponse,
   LastExerciseLog,
+  MealPlanEntry,
+  MealSlot,
+  NutritionEstimateResponse,
   SavedMeal,
   SessionResponse,
   WorkoutConsistency,
@@ -53,6 +65,17 @@ interface FitnessPageProps {
 }
 
 const SPLIT_PRESETS = ['Upper', 'Lower', 'Push', 'Pull', 'Full Body', 'Cardio', 'Rest Day'];
+
+const MEAL_PLAN_SLOTS: { key: MealSlot; label: string }[] = [
+  { key: 'breakfast', label: 'Breakfast' },
+  { key: 'lunch', label: 'Lunch' },
+  { key: 'dinner', label: 'Dinner' },
+  { key: 'snacks', label: 'Snacks' },
+];
+
+function roundMacro(value: number): string {
+  return String(Math.round(value * 10) / 10);
+}
 
 const EXERCISE_SUGGESTIONS = [
   'Bench Press',
@@ -908,6 +931,18 @@ export function FitnessPage({ day, selectedDate, onDayUpdate }: FitnessPageProps
   const [savedError, setSavedError] = useState<string | null>(null);
   const [savedBusy, setSavedBusy] = useState<string | null>(null);
   const [savedRefresh, setSavedRefresh] = useState(0);
+  const [nutTab, setNutTab] = useState<'log' | 'plan'>('log');
+  const [aiText, setAiText] = useState('');
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
+  const [aiMeta, setAiMeta] = useState<{ engine: 'ai' | 'builtin'; notice: string | null } | null>(null);
+  const [planWeek, setPlanWeek] = useState(() => startOfWeekMonday(todayKey()));
+  const [planEntries, setPlanEntries] = useState<MealPlanEntry[]>([]);
+  const [mpLoading, setMpLoading] = useState(false);
+  const [mpError, setMpError] = useState<string | null>(null);
+  const [mpBusy, setMpBusy] = useState<string | null>(null);
+  const [planPicker, setPlanPicker] = useState<{ dayIndex: number; slot: MealSlot } | null>(null);
+  const [planRefresh, setPlanRefresh] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -927,6 +962,26 @@ export function FitnessPage({ day, selectedDate, onDayUpdate }: FitnessPageProps
       cancelled = true;
     };
   }, [savedRefresh]);
+
+  useEffect(() => {
+    if (nutTab !== 'plan') return;
+    let cancelled = false;
+    setMpLoading(true);
+    setMpError(null);
+    api<{ weekStart: string; entries: MealPlanEntry[] }>(`/api/meal-plan?week=${planWeek}`)
+      .then((response) => {
+        if (!cancelled) setPlanEntries(response.entries);
+      })
+      .catch((error) => {
+        if (!cancelled) setMpError(errorMessage(error));
+      })
+      .finally(() => {
+        if (!cancelled) setMpLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [nutTab, planWeek, planRefresh]);
 
   async function saveFoodToSaved(entry: FoodEntry) {
     if (savedBusy) return;
@@ -1045,6 +1100,8 @@ export function FitnessPage({ day, selectedDate, onDayUpdate }: FitnessPageProps
       setMealCarbs('');
       setMealFats('');
       setMealSaveToSaved(false);
+      setAiText('');
+      setAiMeta(null);
       notify(
         savedToLibrary
           ? `${cleanName} logged and saved to Saved Meals.`
@@ -1055,6 +1112,93 @@ export function FitnessPage({ day, selectedDate, onDayUpdate }: FitnessPageProps
       setMealError(errorMessage(mealSubmitError));
     } finally {
       setMealBusy(false);
+    }
+  }
+
+  async function handleEstimate(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (aiBusy) return;
+    const text = aiText.trim();
+    if (text.length < 2) {
+      setAiError('Describe your meal first.');
+      return;
+    }
+    setAiBusy(true);
+    setAiError(null);
+    try {
+      const response = await api<NutritionEstimateResponse>('/api/nutrition/estimate', {
+        method: 'POST',
+        body: { text },
+      });
+      const estimate = response.estimate;
+      setMealName(estimate.name);
+      setMealCalories(String(Math.round(estimate.calories)));
+      setMealProtein(roundMacro(estimate.protein));
+      setMealCarbs(roundMacro(estimate.carbs));
+      setMealFats(roundMacro(estimate.fats));
+      setMealError(null);
+      setAiMeta({ engine: response.engine, notice: response.notice });
+      notify('Estimate filled into the meal fields. Review or edit them, then log the meal.', 'success');
+    } catch (error) {
+      setAiError(errorMessage(error));
+    } finally {
+      setAiBusy(false);
+    }
+  }
+
+  async function setPlanCell(dayIndex: number, slot: MealSlot, meal: SavedMeal) {
+    if (mpBusy) return;
+    setMpBusy(`cell-${dayIndex}-${slot}`);
+    try {
+      const response = await api<{ entry: MealPlanEntry }>('/api/meal-plan', {
+        method: 'PUT',
+        body: { weekStart: planWeek, dayIndex, slot, savedMealId: meal.id },
+      });
+      setPlanEntries((current) => [
+        ...current.filter((entry) => !(entry.dayIndex === dayIndex && entry.slot === slot)),
+        response.entry,
+      ]);
+      setPlanPicker(null);
+      notify(`${meal.name} planned for ${WEEKDAY_LONG[WEEKDAY_ORDER[dayIndex]]}.`, 'success');
+    } catch (error) {
+      notify(errorMessage(error), 'error');
+    } finally {
+      setMpBusy(null);
+    }
+  }
+
+  async function clearPlanCell(dayIndex: number, slot: MealSlot) {
+    if (mpBusy) return;
+    setMpBusy(`clear-${dayIndex}-${slot}`);
+    try {
+      await api('/api/meal-plan', {
+        method: 'PUT',
+        body: { weekStart: planWeek, dayIndex, slot, savedMealId: null },
+      });
+      setPlanEntries((current) => current.filter((entry) => !(entry.dayIndex === dayIndex && entry.slot === slot)));
+      notify('Meal removed from the plan.', 'default');
+    } catch (error) {
+      notify(errorMessage(error), 'error');
+    } finally {
+      setMpBusy(null);
+    }
+  }
+
+  async function logPlanEntry(entry: MealPlanEntry) {
+    if (mpBusy) return;
+    setMpBusy(`log-${entry.id}`);
+    try {
+      const today = todayKey();
+      const response = await api<FoodEntryResponse>(`/api/meal-plan/entries/${entry.id}/log`, {
+        method: 'POST',
+        body: { date: today },
+      });
+      if (response.day.date === selectedDate) onDayUpdate(response.day);
+      notify(`${entry.name} logged for today.`, 'success');
+    } catch (error) {
+      notify(errorMessage(error), 'error');
+    } finally {
+      setMpBusy(null);
     }
   }
 
@@ -1081,6 +1225,9 @@ export function FitnessPage({ day, selectedDate, onDayUpdate }: FitnessPageProps
     { key: 'fats', label: 'Fats', value: nutrition.fats, goal: goals.fats, unit: 'g', primary: false },
   ].filter((row) => row.goal !== null);
 
+  const thisWeekStart = startOfWeekMonday(todayKey());
+  const pickerBusyKey = planPicker ? `cell-${planPicker.dayIndex}-${planPicker.slot}` : null;
+
   const sessionValue = isRest
     ? 'Rest'
     : allDone
@@ -1098,8 +1245,8 @@ export function FitnessPage({ day, selectedDate, onDayUpdate }: FitnessPageProps
           <p className="eyebrow">Fitness &amp; nutrition</p>
           <h1 className="page-title">Train with intention. Eat with clarity.</h1>
           <p className="page-subtitle">
-            Build a weekly split that repeats each week. Log today&apos;s sets as you train, then add meals and macros by
-            hand.
+            Build a weekly split that repeats each week. Log today&apos;s sets as you train, estimate meals in plain
+            words, and plan the week ahead.
           </p>
         </div>
         <div className="page-stats">
@@ -1740,8 +1887,107 @@ export function FitnessPage({ day, selectedDate, onDayUpdate }: FitnessPageProps
         )}
       </section>
 
-      <section className="nut-layout" aria-label="Nutrition">
+      <div className="nut-tabs" role="tablist" aria-label="Nutrition views">
+        <button
+          type="button"
+          role="tab"
+          id="nut-tab-log"
+          aria-selected={nutTab === 'log'}
+          aria-controls="nut-panel-log"
+          className={`nut-tab ${nutTab === 'log' ? 'is-active' : ''}`}
+          onClick={() => setNutTab('log')}
+        >
+          <UtensilsCrossed size={15} aria-hidden="true" />
+          Meal log
+        </button>
+        <button
+          type="button"
+          role="tab"
+          id="nut-tab-plan"
+          aria-selected={nutTab === 'plan'}
+          aria-controls="nut-panel-plan"
+          className={`nut-tab ${nutTab === 'plan' ? 'is-active' : ''}`}
+          onClick={() => setNutTab('plan')}
+        >
+          <CalendarDays size={15} aria-hidden="true" />
+          Meal plan
+        </button>
+      </div>
+
+      {nutTab === 'log' ? (
+      <section className="nut-layout" id="nut-panel-log" role="tabpanel" aria-labelledby="nut-tab-log">
         <div className="nut-main">
+          <section className="card nut-agent-card" aria-labelledby="meal-estimator-title">
+            <div className="card-head">
+              <div className="card-title-wrap">
+                <span className="card-icon" aria-hidden="true">
+                  <Sparkles size={17} />
+                </span>
+                <div>
+                  <h2 id="meal-estimator-title" className="card-title">
+                    Describe your meal
+                  </h2>
+                  <p className="card-sub">
+                    Type what you ate in plain words. AI estimates the whole dish at a normal portion, then fills the
+                    meal fields below for you to check.
+                  </p>
+                </div>
+              </div>
+            </div>
+            <form className="nut-agent-form" onSubmit={handleEstimate} noValidate>
+              <label className="field">
+                <span className="field-label">Meal description</span>
+                <span className="nut-agent-box">
+                  <textarea
+                    value={aiText}
+                    rows={3}
+                    maxLength={500}
+                    placeholder="Describe your meal, e.g., Chicken katsu curry with rice or 3 scrambled eggs on 2 slices sourdough"
+                    onChange={(event) => {
+                      setAiText(event.target.value);
+                      if (aiError) setAiError(null);
+                    }}
+                    disabled={aiBusy}
+                  />
+                </span>
+              </label>
+              {aiError && (
+                <div className="form-error" role="alert">
+                  {aiError}
+                </div>
+              )}
+              <div className="nut-agent-actions">
+                <span className="nut-agent-hint">One whole dish, at a typical portion.</span>
+                <button type="submit" className="btn btn-primary btn-sm" disabled={aiBusy || aiText.trim().length < 2}>
+                  {aiBusy ? (
+                    <Loader2 size={14} className="spin" aria-hidden="true" />
+                  ) : (
+                    <Sparkles size={14} aria-hidden="true" />
+                  )}
+                  {aiBusy ? 'Estimating…' : 'Estimate macros'}
+                </button>
+              </div>
+            </form>
+            {aiMeta && (
+              <div className={`nut-agent-result ${aiMeta.engine === 'ai' ? 'is-ai' : 'is-builtin'}`} role="status">
+                <div className="nut-agent-result-main">
+                  <span className="nut-agent-result-icon" aria-hidden="true">
+                    <Check size={12} strokeWidth={3} />
+                  </span>
+                  <span>
+                    {aiMeta.engine === 'ai' ? 'AI estimate' : 'Built-in estimate'} filled into the meal fields below.
+                    Edit anything before you log it.
+                  </span>
+                  <span className="nut-engine-tag">{aiMeta.engine === 'ai' ? 'AI' : 'Built-in'}</span>
+                </div>
+                {aiMeta.notice && <p className="nut-agent-notice">{aiMeta.notice}</p>}
+              </div>
+            )}
+            <p className="nut-agent-footnote">
+              Estimates are a starting point. Check the numbers in the meal fields below and adjust them before you save.
+            </p>
+          </section>
+
           <section className="card nut-meal-card" aria-labelledby="meal-logger-title">
             <div className="card-head">
               <div className="card-title-wrap">
@@ -1925,8 +2171,7 @@ export function FitnessPage({ day, selectedDate, onDayUpdate }: FitnessPageProps
                 </span>
                 <p className="empty-title">Nothing logged yet</p>
                 <p className="empty-text">
-                  Log a meal with the Manual Meal Logger above, or add an item by hand. Every entry can be edited or
-                  removed here.
+                  Describe a meal above or add an item by hand. Every entry can be edited or removed here.
                 </p>
               </div>
             ) : (
@@ -2210,6 +2455,191 @@ export function FitnessPage({ day, selectedDate, onDayUpdate }: FitnessPageProps
           </section>
         </aside>
       </section>
+      ) : (
+      <section className="card mp-card" id="nut-panel-plan" role="tabpanel" aria-labelledby="nut-tab-plan">
+        <div className="card-head">
+          <div className="card-title-wrap">
+            <span className="card-icon" aria-hidden="true">
+              <CalendarDays size={17} />
+            </span>
+            <div>
+              <h2 id="meal-plan-title" className="card-title">
+                Weekly Meal Plan
+              </h2>
+              <p className="card-sub">
+                Plan breakfast, lunch, dinner and snacks from Saved Meals, then log any meal to today in one click.
+              </p>
+            </div>
+          </div>
+          <div className="mp-week-nav">
+            <button
+              type="button"
+              className="icon-btn icon-btn-sm"
+              onClick={() => setPlanWeek((value) => addDaysKey(value, -7))}
+              aria-label="Previous week"
+              title="Previous week"
+            >
+              <ChevronLeft size={16} />
+            </button>
+            <span className="mp-week-label">
+              {formatMonthDay(planWeek)} – {formatMonthDay(addDaysKey(planWeek, 6))}
+              {planWeek === thisWeekStart ? ' · This week' : ''}
+            </span>
+            <button
+              type="button"
+              className="icon-btn icon-btn-sm"
+              onClick={() => setPlanWeek((value) => addDaysKey(value, 7))}
+              aria-label="Next week"
+              title="Next week"
+            >
+              <ChevronRight size={16} />
+            </button>
+            {planWeek !== thisWeekStart && (
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => setPlanWeek(thisWeekStart)}>
+                This week
+              </button>
+            )}
+          </div>
+        </div>
+
+        {mpError ? (
+          <div className="nut-saved-state" role="alert">
+            <span>{mpError}</span>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => setPlanRefresh((value) => value + 1)}
+            >
+              <RotateCw size={13} aria-hidden="true" />
+              Try again
+            </button>
+          </div>
+        ) : savedLoading && savedMeals.length === 0 ? (
+          <p className="nut-saved-empty">
+            <Loader2 size={14} className="spin" aria-hidden="true" /> Loading saved meals…
+          </p>
+        ) : savedError && savedMeals.length === 0 ? (
+          <div className="nut-saved-state" role="alert">
+            <span>{savedError}</span>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => setSavedRefresh((value) => value + 1)}
+            >
+              <RotateCw size={13} aria-hidden="true" />
+              Try again
+            </button>
+          </div>
+        ) : savedMeals.length === 0 ? (
+          <div className="card-empty mp-empty">
+            <span className="empty-icon" aria-hidden="true">
+              <Bookmark size={22} />
+            </span>
+            <p className="empty-title">Save a meal first</p>
+            <p className="empty-text">
+              The planner fills each slot from your Saved Meals. Log a meal with “Save to Saved Meals” ticked, then come
+              back here to plan your week.
+            </p>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => setNutTab('log')}>
+              Go to Meal log
+            </button>
+          </div>
+        ) : mpLoading && planEntries.length === 0 ? (
+          <p className="nut-saved-empty">
+            <Loader2 size={14} className="spin" aria-hidden="true" /> Loading meal plan…
+          </p>
+        ) : (
+          <div className="mp-scroll">
+            <div className="mp-grid" role="group" aria-label="Meal plan for the week">
+              <div className="mp-corner" aria-hidden="true" />
+              {WEEKDAY_ORDER.map((weekday, dayIndex) => {
+                const dateKey = addDaysKey(planWeek, dayIndex);
+                return (
+                  <div key={weekday} className={`mp-day-head ${isToday(dateKey) ? 'is-today' : ''}`}>
+                    <span className="mp-day-name">{WEEKDAY_SHORT[weekday]}</span>
+                    <span className="mp-day-date">{formatMonthDay(dateKey)}</span>
+                  </div>
+                );
+              })}
+              {MEAL_PLAN_SLOTS.map((slot) => (
+                <Fragment key={slot.key}>
+                  <div className="mp-slot-label">
+                    <span>{slot.label}</span>
+                  </div>
+                  {WEEKDAY_ORDER.map((weekday, dayIndex) => {
+                    const entry =
+                      planEntries.find((item) => item.dayIndex === dayIndex && item.slot === slot.key) ?? null;
+                    return (
+                      <div key={`${dayIndex}-${slot.key}`} className={`mp-cell ${entry ? 'is-filled' : ''}`}>
+                        {entry ? (
+                          <>
+                            <button
+                              type="button"
+                              className="mp-cell-main"
+                              onClick={() => setPlanPicker({ dayIndex, slot: slot.key })}
+                              title="Change meal"
+                            >
+                              <span className="mp-meal-name">{entry.name}</span>
+                              <span className="mp-meal-meta">
+                                {Math.round(entry.calories)} kcal · P {formatNum(entry.protein, 0)}g
+                              </span>
+                            </button>
+                            <div className="mp-cell-actions">
+                              <button
+                                type="button"
+                                className="mp-log-btn"
+                                onClick={() => void logPlanEntry(entry)}
+                                disabled={mpBusy !== null}
+                                title="Log to Today"
+                              >
+                                {mpBusy === `log-${entry.id}` ? (
+                                  <Loader2 size={12} className="spin" aria-hidden="true" />
+                                ) : (
+                                  <Plus size={12} aria-hidden="true" />
+                                )}
+                                Log to Today
+                              </button>
+                              <button
+                                type="button"
+                                className="mp-clear-btn"
+                                onClick={() => void clearPlanCell(dayIndex, slot.key)}
+                                disabled={mpBusy !== null}
+                                aria-label={`Remove ${entry.name} from ${WEEKDAY_LONG[weekday]} ${slot.label}`}
+                                title="Remove meal"
+                              >
+                                {mpBusy === `clear-${dayIndex}-${slot.key}` ? (
+                                  <Loader2 size={12} className="spin" aria-hidden="true" />
+                                ) : (
+                                  <X size={12} aria-hidden="true" />
+                                )}
+                              </button>
+                            </div>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            className="mp-cell-add"
+                            onClick={() => setPlanPicker({ dayIndex, slot: slot.key })}
+                            aria-label={`Add a meal for ${WEEKDAY_LONG[weekday]} ${slot.label}`}
+                          >
+                            <Plus size={13} aria-hidden="true" />
+                            Add
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </Fragment>
+              ))}
+            </div>
+          </div>
+        )}
+        <p className="mp-footnote">
+          Tap a filled cell to swap the meal. “Log to Today” adds it to today&apos;s food list, wherever you are in the
+          week.
+        </p>
+      </section>
+      )}
 
       <datalist id="fit-exercise-options">
         {EXERCISE_SUGGESTIONS.map((name) => (
@@ -2394,6 +2824,70 @@ export function FitnessPage({ day, selectedDate, onDayUpdate }: FitnessPageProps
           onClose={() => setFoodModal(null)}
           onSaved={onDayUpdate}
         />
+      )}
+
+      {planPicker && (
+        <Modal
+          open
+          title={`${WEEKDAY_LONG[WEEKDAY_ORDER[planPicker.dayIndex]]} · ${
+            MEAL_PLAN_SLOTS.find((slot) => slot.key === planPicker.slot)?.label ?? ''
+          }`}
+          description="Pick a Saved Meal for this slot."
+          onClose={() => {
+            if (!mpBusy) setPlanPicker(null);
+          }}
+          size="md"
+        >
+          {savedLoading && savedMeals.length === 0 ? (
+            <p className="nut-saved-empty">
+              <Loader2 size={14} className="spin" aria-hidden="true" /> Loading saved meals…
+            </p>
+          ) : savedMeals.length === 0 ? (
+            <div className="card-empty mp-empty">
+              <span className="empty-icon" aria-hidden="true">
+                <Bookmark size={22} />
+              </span>
+              <p className="empty-title">No saved meals yet</p>
+              <p className="empty-text">Save a meal from your food list first, then pick it here.</p>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => {
+                  setPlanPicker(null);
+                  setNutTab('log');
+                }}
+              >
+                Go to Meal log
+              </button>
+            </div>
+          ) : (
+            <ul className="mp-picker-list">
+              {savedMeals.map((meal) => (
+                <li key={meal.id}>
+                  <button
+                    type="button"
+                    className="mp-picker-item"
+                    disabled={mpBusy !== null}
+                    onClick={() => void setPlanCell(planPicker.dayIndex, planPicker.slot, meal)}
+                  >
+                    <span className="mp-picker-main">
+                      <span className="nut-saved-name">{meal.name}</span>
+                      <span className="nut-saved-meta">
+                        {Math.round(meal.calories)} kcal · P {formatNum(meal.protein, 1)}g · C {formatNum(meal.carbs, 1)}g
+                        · F {formatNum(meal.fats, 1)}g
+                      </span>
+                    </span>
+                    {mpBusy === pickerBusyKey ? (
+                      <Loader2 size={15} className="spin" aria-hidden="true" />
+                    ) : (
+                      <Plus size={15} aria-hidden="true" />
+                    )}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Modal>
       )}
 
       {goalEditor && (

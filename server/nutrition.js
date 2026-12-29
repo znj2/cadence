@@ -10,9 +10,9 @@ const BASETEN_URL = 'https://inference.baseten.co/v1/chat/completions';
 const DEFAULT_MODEL = 'zai-org/GLM-5.3';
 const MAX_ITEMS = 30;
 
-const SYSTEM_PROMPT = `You are a nutrition estimator. Split the user's meal description into separate food or drink items. For each item estimate calories (kcal) and protein, carbs and fats (grams) for the quantity the user describe. If no quantity is given, assume one normal serving. Reply with strict JSON only, no prose, in this exact shape:
-{"items":[{"name":"Banana","quantity":"1 medium","calories":105,"protein":1.3,"carbs":27,"fats":0.4}]}
-Use plain item names, numbers only for macros, and keep the list to at most 20 items.`;
+const SYSTEM_PROMPT = `You are a nutrition estimator for a food diary. Estimate the user's meal as ONE whole dish at the standard, typical portion a person eats for that meal. Do NOT split a dish into hyper-small raw ingredients. For example, "Chicken katsu curry with rice" is one plate with a breaded chicken cutlet, curry sauce and a normal portion of rice (about 780 kcal). "3 scrambled eggs on 2 slices sourdough" is one plate with 3 eggs, butter and 2 slices of bread (about 450 kcal). Include the cooking oil, butter, sauce and usual sides that belong to the dish. Reply with strict JSON only, no prose, in this exact shape:
+{"name":"Chicken katsu curry with rice","portion":"1 plate","calories":780,"protein":38,"carbs":82,"fats":32}
+Use plain dish names, numbers only for macros, and typical home or restaurant portion sizes. If the user clearly lists separate dishes, reply with {"items":[{"name":"...","portion":"...","calories":0,"protein":0,"carbs":0,"fats":0}]} with one entry per dish, still at a typical portion size.`;
 
 // Per default serving. servingGrams / servingMl help convert gram or ml amounts.
 const FOODS = [
@@ -277,16 +277,91 @@ function estimateBuiltinItem(segment, food, quantity, multiplier) {
   };
 }
 
+/* Whole dishes at a typical portion, checked before the ingredient table. */
+const DISHES = [
+  { pattern: /\bkatsu\b/i, name: 'Chicken katsu curry with rice', kcal: 780, protein: 38, carbs: 82, fats: 32 },
+  { pattern: /\b(?:[a-z]+\s+)?curry\s+(?:with|and)\s+rice\b|\brice\s+(?:with|and)\s+(?:[a-z]+\s+)?curry\b/i, name: 'Curry with rice', kcal: 560, protein: 21, carbs: 70, fats: 21 },
+  { pattern: /\b(?:chicken|beef|pork|paneer|tofu|prawn|shrimp|salmon|tuna|veg(?:etable)?)\s+(?:and\s+)?rice\s+bowl\b|\brice\s+bowl\b/i, name: 'Rice bowl', kcal: 520, protein: 32, carbs: 62, fats: 14 },
+  { pattern: /\bchicken\s+(?:and|with)\s+rice\b|\brice\s+(?:and|with)\s+chicken\b/i, name: 'Chicken and rice', kcal: 430, protein: 35, carbs: 48, fats: 8 },
+  { pattern: /\b(?:salmon|fish)\s+(?:with|and)\s+(?:brown\s+|white\s+)?rice\b/i, name: 'Salmon with rice', kcal: 560, protein: 37, carbs: 58, fats: 20 },
+  { pattern: /\b(?:burger|cheeseburger|hamburger)\s+(?:and|with)\s+fries\b/i, name: 'Burger and fries', kcal: 865, protein: 29, carbs: 93, fats: 43 },
+  { pattern: /\bfish\s+(?:and|with)\s+chips\b/i, name: 'Fish and chips', kcal: 840, protein: 35, carbs: 80, fats: 42 },
+  { pattern: /\b(?:spaghetti|pasta)\s+(?:bolognese|with\s+meat\s+sauce)\b|\bbolognese\b/i, name: 'Pasta bolognese', kcal: 560, protein: 28, carbs: 70, fats: 18 },
+  { pattern: /\b(?:chicken|prawn)\s+(?:pasta|noodles)\b|\bpasta\s+(?:with|and)\s+chicken\b/i, name: 'Chicken pasta', kcal: 540, protein: 38, carbs: 66, fats: 13 },
+  { pattern: /\bavocado\s+(?:toast|on\s+toast)\b/i, name: 'Avocado toast', kcal: 350, protein: 10, carbs: 34, fats: 20 },
+  { pattern: /\b(?:dal|daal|lentils)\s+(?:with|and)\s+(?:rice|roti|chapati)\b|\b(?:rice|roti)\s+(?:with|and)\s+(?:dal|daal)\b/i, name: 'Dal with rice', kcal: 435, protein: 22, carbs: 85, fats: 1.5 },
+  { pattern: /\bbiryani\b|\bbiriyani\b/i, name: 'Biryani', kcal: 550, protein: 24, carbs: 65, fats: 22 },
+  { pattern: /\bchicken\s+(?:salad|caesar)\b|\bsalad\s+(?:with|and)\s+chicken\b/i, name: 'Chicken salad', kcal: 350, protein: 32, carbs: 10, fats: 20 },
+  { pattern: /\bchicken\s+wrap\b|\bwrap\b|\bburrito\b/i, name: 'Chicken wrap', kcal: 450, protein: 30, carbs: 42, fats: 18 },
+  { pattern: /\bbeans?\s+(?:on|and)\s+toast\b/i, name: 'Beans on toast', kcal: 430, protein: 20, carbs: 62, fats: 11 },
+  { pattern: /\bprotein\s+shake\s+(?:with|and)\s+milk\b/i, name: 'Protein shake with milk', kcal: 270, protein: 32, carbs: 15, fats: 5.5 },
+  { pattern: /\b(?:oats|oatmeal|porridge)\s+(?:with|and)\s+banana\b/i, name: 'Oats with banana', kcal: 255, protein: 6.3, carbs: 54, fats: 3.4 },
+  { pattern: /\bsoup\s+(?:and|with)\s+(?:bread|toast|a\s+roll)\b/i, name: 'Soup with bread', kcal: 260, protein: 11, carbs: 35, fats: 8 },
+];
+
+function countFromWord(raw) {
+  const key = String(raw ?? '').toLowerCase();
+  if (Object.prototype.hasOwnProperty.call(NUMBER_WORDS, key)) return NUMBER_WORDS[key];
+  const value = Number(key);
+  return Number.isFinite(value) && value > 0 ? value : NaN;
+}
+
+// Eggs on toast is a classic whole plate: count the eggs, the bread slices and the butter.
+function estimateEggsOnToast(text) {
+  if (!/\b(?:toast|sourdough|bread)\b/i.test(text)) return null;
+  let eggCount = NaN;
+  const countedEggs = text.match(/\b(\d+(?:\.\d+)?|one|two|three|four|five|six|seven|eight|half|a\s+couple)\s+(?:scrambled\s+|fried\s+|poached\s+|boiled\s+)?eggs?\b/i);
+  if (countedEggs) eggCount = countFromWord(countedEggs[1].replace(/^a\s+/i, ''));
+  else if (/\beggs?\b/i.test(text)) eggCount = 2;
+  if (!Number.isFinite(eggCount)) return null;
+  let sliceCount = NaN;
+  const countedSlices = text.match(/\b(\d+|one|two|three|four|five|six)\s+(?:slices?|pieces?)\s+(?:of\s+)?(?:sourdough|toast|bread)\b/i);
+  if (countedSlices) sliceCount = countFromWord(countedSlices[1]);
+  if (!Number.isFinite(sliceCount)) sliceCount = 2;
+  const calories = round1(eggCount * 72 + sliceCount * 95 + 40);
+  const protein = round1(eggCount * 6.3 + sliceCount * 3.5 + 0.1);
+  const carbs = round1(eggCount * 0.4 + sliceCount * 17);
+  const fats = round1(eggCount * 5 + sliceCount * 1.2 + 4.5);
+  return {
+    name: titleCase(text).slice(0, 80) || 'Eggs on toast',
+    quantity: '1 plate',
+    calories,
+    protein,
+    carbs,
+    fats,
+  };
+}
+
 export function estimateBuiltin(text) {
-  const items = [];
-  const segments = splitSegments(text);
+  const clean = String(text ?? '').replace(/\s+/g, ' ').trim();
+  if (!clean) return { items: [], totals: sumItems([]) };
+
+  // 1. Whole-dish patterns first, so a meal is not broken into tiny raw parts.
+  const eggs = estimateEggsOnToast(clean);
+  if (eggs) return { items: [eggs], totals: sumItems([eggs]) };
+  const dish = DISHES.find((entry) => entry.pattern.test(clean));
+  if (dish) {
+    const item = {
+      name: dish.name,
+      quantity: '1 serving',
+      calories: dish.kcal,
+      protein: dish.protein,
+      carbs: dish.carbs,
+      fats: dish.fats,
+    };
+    return { items: [item], totals: sumItems([item]) };
+  }
+
+  // 2. Ingredient fallback: estimate each part, then combine it into one whole-dish entry.
+  const parts = [];
+  const segments = splitSegments(clean);
   for (const segment of segments) {
     if (!segment) continue;
     const quantity = findQuantity(segment);
     const matches = findFoodMatches(quantity.text);
     if (matches.length === 0) {
       const fallbackMultiplier = Math.min(4, Math.max(0.5, quantity.amount));
-      items.push({
+      parts.push({
         name: titleCase(segment).slice(0, 60),
         quantity: quantityLabel(quantity),
         calories: round1(190 * fallbackMultiplier),
@@ -297,13 +372,22 @@ export function estimateBuiltin(text) {
     } else {
       matches.forEach((match, index) => {
         const multiplier = index === 0 ? multiplierFor(match.food, quantity) : 1;
-        items.push(estimateBuiltinItem(segment, match.food, index === 0 ? quantity : { ...quantity, hadQuantity: false }, multiplier));
+        parts.push(estimateBuiltinItem(segment, match.food, index === 0 ? quantity : { ...quantity, hadQuantity: false }, multiplier));
       });
     }
-    if (items.length >= MAX_ITEMS) break;
+    if (parts.length >= MAX_ITEMS) break;
   }
-  const trimmed = items.slice(0, MAX_ITEMS);
-  return { items: trimmed, totals: sumItems(trimmed) };
+  if (parts.length === 0) return { items: [], totals: sumItems([]) };
+  const totals = sumItems(parts);
+  const combined = {
+    name: titleCase(clean).slice(0, 80) || 'Meal',
+    quantity: parts.length === 1 ? parts[0].quantity || '' : '',
+    calories: totals.calories,
+    protein: totals.protein,
+    carbs: totals.carbs,
+    fats: totals.fats,
+  };
+  return { items: [combined], totals: sumItems([combined]) };
 }
 
 /* ------------------------------ AI provider ------------------------------ */
@@ -363,8 +447,13 @@ async function callAiModel(text, config) {
     const payload = await response.json();
     const content = payload?.choices?.[0]?.message?.content;
     const parsed = parseModelJson(content);
-    const items = normalizeItems(parsed?.items);
-    if (items.length === 0) throw new Error('AI model returned no usable food items.');
+    let rawItems = Array.isArray(parsed?.items) ? parsed.items : [];
+    // A single whole-dish reply has the macros at the top level.
+    if (rawItems.length === 0 && parsed && (parsed.calories !== undefined || parsed.kcal !== undefined)) {
+      rawItems = [parsed];
+    }
+    const items = normalizeItems(rawItems);
+    if (items.length === 0) throw new Error('AI model returned no usable food estimate.');
     return items;
   } finally {
     clearTimeout(timeout);
@@ -385,7 +474,7 @@ export async function estimateNutrition(text) {
         ...fallback,
         engine: 'builtin',
         model: null,
-        notice: 'The AI model could not be reached. The built-in food estimator logged these estimates. Edit any item if needed.',
+        notice: 'The AI model could not be reached. The built-in estimator estimated this dish. Edit the numbers if needed.',
       };
     }
   }
@@ -396,7 +485,7 @@ export async function estimateNutrition(text) {
     model: null,
     notice:
       fallback.items.length === 0
-        ? 'No food items were found. Try a simpler description.'
+        ? 'No food was found. Try a simple dish description, like "chicken katsu curry with rice".'
         : null,
   };
 }

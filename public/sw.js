@@ -1,5 +1,5 @@
-/* Cadence service worker: app-shell caching for installable, offline-tolerant use. */
-const CACHE = 'cadence-shell-v3';
+/* Cindell service worker: app-shell caching for installable, offline-tolerant use. */
+const CACHE = 'cadence-shell-v4';
 const SHELL = [
   '/',
   '/index.html',

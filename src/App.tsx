@@ -13,6 +13,7 @@ import { Topbar } from './components/Topbar';
 import { TrialBar } from './components/TrialBar';
 import { todayKey } from './lib/date';
 import { FitnessPage } from './pages/FitnessPage';
+import { GoalsPage } from './pages/GoalsPage';
 import { LoginPage } from './pages/LoginPage';
 import { OverviewPage } from './pages/OverviewPage';
 import { PlanningPage } from './pages/PlanningPage';
@@ -41,10 +42,10 @@ function initialTheme(): Theme {
 
 function BootScreen() {
   return (
-    <div className="boot-screen" role="status" aria-label="Loading Cadence">
+    <div className="boot-screen" role="status" aria-label="Loading Cindell">
       <div className="boot-inner">
         <LogoMark size={46} />
-        <span className="boot-word">Cadence</span>
+        <span className="boot-word">Cindell</span>
         <Loader2 size={18} className="spin boot-spinner" aria-hidden="true" />
       </div>
     </div>
@@ -398,6 +399,9 @@ function AppContent() {
               </div>
               <div className={`page-host ${page === 'fitness' ? 'is-active' : ''}`} hidden={page !== 'fitness'}>
                 <FitnessPage day={day} selectedDate={selectedDate} onDayUpdate={applyDay} />
+              </div>
+              <div className={`page-host ${page === 'goals' ? 'is-active' : ''}`} hidden={page !== 'goals'}>
+                <GoalsPage />
               </div>
               <div className={`page-host ${page === 'stats' ? 'is-active' : ''}`} hidden={page !== 'stats'}>
                 <StatsPage active={page === 'stats'} selectedDate={selectedDate} day={day} username={user.username} />

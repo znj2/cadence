@@ -90,7 +90,7 @@ export async function downloadWeeklyWrapImage(wrap: WeeklyWrap, username: string
   // Header
   ctx.font = `600 22px ${mono}`;
   ctx.fillStyle = mint;
-  ctx.fillText('CADENCE  ·  WEEKLY WRAP', pad, 96);
+  ctx.fillText('CINDELL  ·  WEEKLY WRAP', pad, 96);
   ctx.font = `500 22px ${mono}`;
   ctx.fillStyle = muted;
   ctx.textAlign = 'right';
@@ -230,7 +230,7 @@ export async function downloadWeeklyWrapImage(wrap: WeeklyWrap, username: string
   ctx.font = `500 20px ${mono}`;
   ctx.fillStyle = faint;
   ctx.textAlign = 'center';
-  ctx.fillText('CADENCE  ·  SMALL CHOICES, SEEN FROM ABOVE', W / 2, 1298);
+  ctx.fillText('CINDELL  ·  SMALL CHOICES, SEEN FROM ABOVE', W / 2, 1298);
   ctx.textAlign = 'left';
 
   const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
@@ -238,7 +238,7 @@ export async function downloadWeeklyWrapImage(wrap: WeeklyWrap, username: string
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
-  link.download = `cadence-weekly-wrap-${wrap.start}.png`;
+  link.download = `cindell-weekly-wrap-${wrap.start}.png`;
   document.body.appendChild(link);
   link.click();
   link.remove();

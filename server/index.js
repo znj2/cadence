@@ -76,6 +76,8 @@ app.use((req, res, next) => {
   res.setHeader('X-Frame-Options', 'SAMEORIGIN');
   next();
 });
+// Vision pins can carry a small uploaded image as a data URL, so this route gets a larger JSON limit.
+app.use('/api/vision', express.json({ limit: '1500kb' }));
 app.use(express.json({ limit: '120kb' }));
 
 /* ------------------------------------------------------------------ */
@@ -464,7 +466,7 @@ app.post('/api/billing/checkout', async (req, res, next) => {
 // Only the demo account can call this.
 app.post('/api/demo/reset', (req, res) => {
   if (!isDemoEmail(req.account.email)) {
-    throw new HttpError(403, 'Only the Cadence demo account can refresh the demo data.');
+    throw new HttpError(403, 'Only the Cindell demo account can refresh the demo data.');
   }
   const today = todayKey();
   transaction(() => seedDemoWorkspace(db, req.user.id, today));
@@ -1728,6 +1730,34 @@ app.post('/api/nutrition/ai-log', async (req, res, next) => {
   }
 });
 
+app.post('/api/nutrition/estimate', async (req, res, next) => {
+  try {
+    const text = requireString(req.body?.text, 'Food description', { min: 2, max: 1000 });
+    const result = await estimateNutrition(text);
+    if (!result.items.length) throw new HttpError(422, 'No food was found. Try a simple dish description.');
+    const first = result.items[0];
+    const name =
+      result.items.length === 1 ? first.name : result.items.map((item) => item.name).join(', ').slice(0, 80);
+    res.json({
+      estimate: {
+        name,
+        quantity: result.items.length === 1 ? first.quantity || '' : '',
+        calories: result.totals.calories,
+        protein: result.totals.protein,
+        carbs: result.totals.carbs,
+        fats: result.totals.fats,
+      },
+      items: result.items,
+      totals: result.totals,
+      engine: result.engine,
+      model: result.model,
+      notice: result.notice,
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
 app.post('/api/nutrition/entries', (req, res) => {
   const userId = req.user.id;
   const body = req.body || {};
@@ -1838,6 +1868,387 @@ app.post('/api/nutrition/saved/:id/log', (req, res) => {
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'saved', ?, ?)`
     )
     .run(userId, date, meal.name, meal.quantity || '', meal.calories, meal.protein, meal.carbs, meal.fats, now, now);
+  const row = db
+    .prepare('SELECT * FROM food_entries WHERE id = ? AND user_id = ?')
+    .get(Number(result.lastInsertRowid), userId);
+  res.status(201).json({ day: buildDay(userId, date), entry: foodFromRow(row) });
+});
+
+/* --------------------------- Goals & Vision ----------------------------- */
+
+const MAX_GOALS = 30;
+const MAX_GOAL_MILESTONES = 40;
+const MAX_VISION_PINS = 80;
+const VISION_KINDS = ['quote', 'reminder', 'image'];
+const VISION_TEXT_MAX = { quote: 300, reminder: 200, image: 140 };
+const DATA_IMAGE_PATTERN = /^data:image\/(?:png|jpeg|jpg|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
+
+function cleanMultilineText(value, label, { max = 2000, min = 0 } = {}) {
+  if (value === undefined || value === null) {
+    if (min > 0) throw new HttpError(400, `${label} is required.`);
+    return '';
+  }
+  if (typeof value !== 'string') throw new HttpError(400, `${label} must be text.`);
+  const clean = value.replace(/\r\n/g, '\n').trim();
+  if (clean.length < min) throw new HttpError(400, `${label} is required.`);
+  if (clean.length > max) throw new HttpError(400, `${label} must be ${max} characters or fewer.`);
+  return clean;
+}
+
+function goalMilestoneFromRow(row) {
+  return {
+    id: row.id,
+    goalId: row.goal_id,
+    title: row.title,
+    done: Number(row.done) === 1,
+    position: row.position,
+  };
+}
+
+function goalFromRow(row, milestones) {
+  return {
+    id: row.id,
+    title: row.title,
+    why: row.why || '',
+    notes: row.notes || '',
+    position: row.position,
+    milestones,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function listGoals(userId) {
+  const goalRows = db.prepare('SELECT * FROM goals WHERE user_id = ? ORDER BY position ASC, id ASC').all(userId);
+  const milestoneRows = db
+    .prepare('SELECT * FROM goal_milestones WHERE user_id = ? ORDER BY position ASC, id ASC')
+    .all(userId);
+  const byGoal = new Map();
+  for (const row of milestoneRows) {
+    const list = byGoal.get(row.goal_id) || [];
+    list.push(goalMilestoneFromRow(row));
+    byGoal.set(row.goal_id, list);
+  }
+  return goalRows.map((row) => goalFromRow(row, byGoal.get(row.id) || []));
+}
+
+function loadGoal(userId, goalId) {
+  const row = db.prepare('SELECT * FROM goals WHERE id = ? AND user_id = ?').get(goalId, userId);
+  if (!row) throw new HttpError(404, 'Goal not found.');
+  const milestones = db
+    .prepare('SELECT * FROM goal_milestones WHERE goal_id = ? AND user_id = ? ORDER BY position ASC, id ASC')
+    .all(goalId, userId)
+    .map(goalMilestoneFromRow);
+  return goalFromRow(row, milestones);
+}
+
+app.get('/api/goals', (req, res) => {
+  res.json({ goals: listGoals(req.user.id) });
+});
+
+app.post('/api/goals', (req, res) => {
+  const userId = req.user.id;
+  const body = req.body || {};
+  const title = requireString(body.title, 'Goal title', { max: 120 });
+  const why = cleanMultilineText(body.why ?? '', 'Why I want this', { max: 500 });
+  const count = Number(db.prepare('SELECT COUNT(*) AS count FROM goals WHERE user_id = ?').get(userId).count);
+  if (count >= MAX_GOALS) throw new HttpError(400, `You can keep up to ${MAX_GOALS} goals.`);
+  const nextPosition = Number(
+    db.prepare('SELECT COALESCE(MAX(position), -1) + 1 AS next FROM goals WHERE user_id = ?').get(userId).next
+  );
+  const now = nowIso();
+  const info = db
+    .prepare(
+      `INSERT INTO goals (user_id, title, why, notes, position, created_at, updated_at)
+       VALUES (?, ?, ?, '', ?, ?, ?)`
+    )
+    .run(userId, title, why, nextPosition, now, now);
+  res.status(201).json({ goal: loadGoal(userId, Number(info.lastInsertRowid)) });
+});
+
+app.put('/api/goals/:id', (req, res) => {
+  const userId = req.user.id;
+  const id = parseId(req.params.id, 'goal');
+  const existing = db.prepare('SELECT * FROM goals WHERE id = ? AND user_id = ?').get(id, userId);
+  if (!existing) throw new HttpError(404, 'Goal not found.');
+  const body = req.body || {};
+  const title = body.title === undefined ? existing.title : requireString(body.title, 'Goal title', { max: 120 });
+  const why = body.why === undefined ? existing.why : cleanMultilineText(body.why, 'Why I want this', { max: 500 });
+  const notes = body.notes === undefined ? existing.notes : cleanMultilineText(body.notes, 'Notes', { max: 4000 });
+  db.prepare('UPDATE goals SET title = ?, why = ?, notes = ?, updated_at = ? WHERE id = ? AND user_id = ?').run(
+    title,
+    why,
+    notes,
+    nowIso(),
+    id,
+    userId
+  );
+  res.json({ goal: loadGoal(userId, id) });
+});
+
+app.delete('/api/goals/:id', (req, res) => {
+  const userId = req.user.id;
+  const id = parseId(req.params.id, 'goal');
+  const existing = db.prepare('SELECT id FROM goals WHERE id = ? AND user_id = ?').get(id, userId);
+  if (!existing) throw new HttpError(404, 'Goal not found.');
+  db.prepare('DELETE FROM goal_milestones WHERE goal_id = ? AND user_id = ?').run(id, userId);
+  db.prepare('DELETE FROM goals WHERE id = ? AND user_id = ?').run(id, userId);
+  res.json({ ok: true, id });
+});
+
+app.post('/api/goals/:id/milestones', (req, res) => {
+  const userId = req.user.id;
+  const goalId = parseId(req.params.id, 'goal');
+  const goal = db.prepare('SELECT id FROM goals WHERE id = ? AND user_id = ?').get(goalId, userId);
+  if (!goal) throw new HttpError(404, 'Goal not found.');
+  const title = requireString(req.body?.title, 'Milestone step', { max: 140 });
+  const count = Number(
+    db.prepare('SELECT COUNT(*) AS count FROM goal_milestones WHERE goal_id = ? AND user_id = ?').get(goalId, userId).count
+  );
+  if (count >= MAX_GOAL_MILESTONES) {
+    throw new HttpError(400, `Each goal can hold up to ${MAX_GOAL_MILESTONES} steps.`);
+  }
+  const nextPosition = Number(
+    db
+      .prepare('SELECT COALESCE(MAX(position), -1) + 1 AS next FROM goal_milestones WHERE goal_id = ? AND user_id = ?')
+      .get(goalId, userId).next
+  );
+  const now = nowIso();
+  db.prepare(
+    `INSERT INTO goal_milestones (user_id, goal_id, title, done, position, created_at, updated_at)
+     VALUES (?, ?, ?, 0, ?, ?, ?)`
+  ).run(userId, goalId, title, nextPosition, now, now);
+  db.prepare('UPDATE goals SET updated_at = ? WHERE id = ? AND user_id = ?').run(now, goalId, userId);
+  res.status(201).json({ goal: loadGoal(userId, goalId) });
+});
+
+app.put('/api/goals/:id/milestones/:milestoneId', (req, res) => {
+  const userId = req.user.id;
+  const goalId = parseId(req.params.id, 'goal');
+  const milestoneId = parseId(req.params.milestoneId, 'milestone step');
+  const existing = db
+    .prepare('SELECT * FROM goal_milestones WHERE id = ? AND goal_id = ? AND user_id = ?')
+    .get(milestoneId, goalId, userId);
+  if (!existing) throw new HttpError(404, 'Milestone step not found.');
+  const body = req.body || {};
+  const title = body.title === undefined ? existing.title : requireString(body.title, 'Milestone step', { max: 140 });
+  if (body.done !== undefined && typeof body.done !== 'boolean') {
+    throw new HttpError(400, 'Milestone done must be true or false.');
+  }
+  const done = body.done === undefined ? Number(existing.done) : body.done ? 1 : 0;
+  const now = nowIso();
+  db.prepare('UPDATE goal_milestones SET title = ?, done = ?, updated_at = ? WHERE id = ? AND user_id = ?').run(
+    title,
+    done,
+    now,
+    milestoneId,
+    userId
+  );
+  db.prepare('UPDATE goals SET updated_at = ? WHERE id = ? AND user_id = ?').run(now, goalId, userId);
+  res.json({ goal: loadGoal(userId, goalId) });
+});
+
+app.delete('/api/goals/:id/milestones/:milestoneId', (req, res) => {
+  const userId = req.user.id;
+  const goalId = parseId(req.params.id, 'goal');
+  const milestoneId = parseId(req.params.milestoneId, 'milestone step');
+  const existing = db
+    .prepare('SELECT id FROM goal_milestones WHERE id = ? AND goal_id = ? AND user_id = ?')
+    .get(milestoneId, goalId, userId);
+  if (!existing) throw new HttpError(404, 'Milestone step not found.');
+  db.prepare('DELETE FROM goal_milestones WHERE id = ? AND user_id = ?').run(milestoneId, userId);
+  db.prepare('UPDATE goals SET updated_at = ? WHERE id = ? AND user_id = ?').run(nowIso(), goalId, userId);
+  res.json({ goal: loadGoal(userId, goalId) });
+});
+
+function visionPinFromRow(row) {
+  return {
+    id: row.id,
+    kind: row.kind,
+    text: row.text || '',
+    imageUrl: row.image_url || '',
+    createdAt: row.created_at,
+  };
+}
+
+function normalizePinImage(value) {
+  if (typeof value !== 'string') throw new HttpError(400, 'Add an image to pin.');
+  const url = value.trim();
+  if (!url) throw new HttpError(400, 'Add an image to pin.');
+  if (url.length > 1200000) throw new HttpError(400, 'That image is too large. Choose a smaller one.');
+  if (DATA_IMAGE_PATTERN.test(url)) return url;
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new HttpError(400, 'Image link must be a valid http or https URL.');
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new HttpError(400, 'Image link must start with http or https.');
+  }
+  if (url.length > 700) throw new HttpError(400, 'Image link is too long.');
+  return url;
+}
+
+app.get('/api/vision', (req, res) => {
+  const rows = db.prepare('SELECT * FROM vision_pins WHERE user_id = ? ORDER BY id DESC').all(req.user.id);
+  res.json({ pins: rows.map(visionPinFromRow) });
+});
+
+app.post('/api/vision', (req, res) => {
+  const userId = req.user.id;
+  const body = req.body || {};
+  const kind = body.kind;
+  if (!VISION_KINDS.includes(kind)) throw new HttpError(400, 'Pin type must be quote, reminder or image.');
+  const count = Number(db.prepare('SELECT COUNT(*) AS count FROM vision_pins WHERE user_id = ?').get(userId).count);
+  if (count >= MAX_VISION_PINS) throw new HttpError(400, `Your board can hold up to ${MAX_VISION_PINS} pins.`);
+  let text = '';
+  let imageUrl = '';
+  if (kind === 'image') {
+    imageUrl = normalizePinImage(body.imageUrl);
+    text = cleanMultilineText(body.text ?? '', 'Caption', { max: VISION_TEXT_MAX.image });
+  } else {
+    const label = kind === 'quote' ? 'Quote' : 'Reminder';
+    text = cleanMultilineText(body.text, label, { max: VISION_TEXT_MAX[kind], min: 1 });
+  }
+  const info = db
+    .prepare('INSERT INTO vision_pins (user_id, kind, text, image_url, created_at) VALUES (?, ?, ?, ?, ?)')
+    .run(userId, kind, text, imageUrl, nowIso());
+  const row = db.prepare('SELECT * FROM vision_pins WHERE id = ? AND user_id = ?').get(Number(info.lastInsertRowid), userId);
+  res.status(201).json({ pin: visionPinFromRow(row) });
+});
+
+app.delete('/api/vision/:id', (req, res) => {
+  const userId = req.user.id;
+  const id = parseId(req.params.id, 'vision pin');
+  const existing = db.prepare('SELECT id FROM vision_pins WHERE id = ? AND user_id = ?').get(id, userId);
+  if (!existing) throw new HttpError(404, 'Vision pin not found.');
+  db.prepare('DELETE FROM vision_pins WHERE id = ? AND user_id = ?').run(id, userId);
+  res.json({ ok: true, id });
+});
+
+/* ---------------------------- Meal planner ------------------------------- */
+
+const MEAL_PLAN_SLOTS = ['breakfast', 'lunch', 'dinner', 'snacks'];
+
+function normalizeWeekStart(value) {
+  const date = requireDate(value, 'week start');
+  return startOfWeek(date);
+}
+
+function normalizeMealSlot(value) {
+  if (!MEAL_PLAN_SLOTS.includes(value)) {
+    throw new HttpError(400, 'Meal slot must be breakfast, lunch, dinner or snacks.');
+  }
+  return value;
+}
+
+function mealPlanEntryFromRow(row) {
+  return {
+    id: row.id,
+    weekStart: row.week_start,
+    dayIndex: row.day_index,
+    slot: row.slot,
+    savedMealId: row.saved_meal_id === null || row.saved_meal_id === undefined ? null : Number(row.saved_meal_id),
+    name: row.name,
+    quantity: row.quantity || '',
+    calories: Math.round(Number(row.calories) * 10) / 10,
+    protein: Math.round(Number(row.protein) * 10) / 10,
+    carbs: Math.round(Number(row.carbs) * 10) / 10,
+    fats: Math.round(Number(row.fats) * 10) / 10,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function loadMealPlanEntry(userId, weekStart, dayIndex, slot) {
+  const row = db
+    .prepare('SELECT * FROM meal_plan_entries WHERE user_id = ? AND week_start = ? AND day_index = ? AND slot = ?')
+    .get(userId, weekStart, dayIndex, slot);
+  return row ? mealPlanEntryFromRow(row) : null;
+}
+
+app.get('/api/meal-plan', (req, res) => {
+  const userId = req.user.id;
+  const weekStart = normalizeWeekStart(req.query.week ?? todayKey());
+  const rows = db
+    .prepare(
+      `SELECT * FROM meal_plan_entries WHERE user_id = ? AND week_start = ?
+       ORDER BY day_index ASC,
+         CASE slot WHEN 'breakfast' THEN 0 WHEN 'lunch' THEN 1 WHEN 'dinner' THEN 2 ELSE 3 END ASC,
+         id ASC`
+    )
+    .all(userId, weekStart);
+  res.json({ weekStart, entries: rows.map(mealPlanEntryFromRow) });
+});
+
+app.put('/api/meal-plan', (req, res) => {
+  const userId = req.user.id;
+  const body = req.body || {};
+  const weekStart = normalizeWeekStart(body.weekStart);
+  const dayIndex = requireNumber(body.dayIndex, 'Day', { min: 0, max: 6, integer: true });
+  const slot = normalizeMealSlot(body.slot);
+  if (body.savedMealId === null || body.savedMealId === undefined) {
+    db.prepare('DELETE FROM meal_plan_entries WHERE user_id = ? AND week_start = ? AND day_index = ? AND slot = ?').run(
+      userId,
+      weekStart,
+      dayIndex,
+      slot
+    );
+    return res.json({ entry: null });
+  }
+  const savedMealId = parseId(body.savedMealId, 'saved meal');
+  const meal = db.prepare('SELECT * FROM saved_meals WHERE id = ? AND user_id = ?').get(savedMealId, userId);
+  if (!meal) throw new HttpError(404, 'Saved meal not found.');
+  const now = nowIso();
+  db.prepare(
+    `INSERT INTO meal_plan_entries (user_id, week_start, day_index, slot, saved_meal_id, name, quantity, calories, protein, carbs, fats, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(user_id, week_start, day_index, slot) DO UPDATE SET
+       saved_meal_id = excluded.saved_meal_id, name = excluded.name, quantity = excluded.quantity,
+       calories = excluded.calories, protein = excluded.protein, carbs = excluded.carbs, fats = excluded.fats,
+       updated_at = excluded.updated_at`
+  ).run(
+    userId,
+    weekStart,
+    dayIndex,
+    slot,
+    savedMealId,
+    meal.name,
+    meal.quantity || '',
+    meal.calories,
+    meal.protein,
+    meal.carbs,
+    meal.fats,
+    now,
+    now
+  );
+  res.json({ entry: loadMealPlanEntry(userId, weekStart, dayIndex, slot) });
+});
+
+app.delete('/api/meal-plan/entries/:id', (req, res) => {
+  const userId = req.user.id;
+  const id = parseId(req.params.id, 'meal plan entry');
+  const existing = db.prepare('SELECT id FROM meal_plan_entries WHERE id = ? AND user_id = ?').get(id, userId);
+  if (!existing) throw new HttpError(404, 'Meal plan entry not found.');
+  db.prepare('DELETE FROM meal_plan_entries WHERE id = ? AND user_id = ?').run(id, userId);
+  res.json({ ok: true, id });
+});
+
+app.post('/api/meal-plan/entries/:id/log', (req, res) => {
+  const userId = req.user.id;
+  const id = parseId(req.params.id, 'meal plan entry');
+  const date = requireDate(req.body?.date ?? todayKey());
+  const entry = db.prepare('SELECT * FROM meal_plan_entries WHERE id = ? AND user_id = ?').get(id, userId);
+  if (!entry) throw new HttpError(404, 'Meal plan entry not found.');
+  const now = nowIso();
+  const source = entry.saved_meal_id === null || entry.saved_meal_id === undefined ? 'manual' : 'saved';
+  const result = db
+    .prepare(
+      `INSERT INTO food_entries (user_id, date, name, quantity, calories, protein, carbs, fats, source, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+    .run(userId, date, entry.name, entry.quantity || '', entry.calories, entry.protein, entry.carbs, entry.fats, source, now, now);
   const row = db
     .prepare('SELECT * FROM food_entries WHERE id = ? AND user_id = ?')
     .get(Number(result.lastInsertRowid), userId);
@@ -2145,7 +2556,7 @@ app.get('/api/export', (req, res) => {
     .get(userId);
   const companion = getCompanion(userId);
   res.json({
-    app: 'Cadence',
+    app: 'Cindell',
     exportedAt: nowIso(),
     user: { id: req.user.id, username: req.user.username, email: req.user.email },
     settings: getSettings(userId),
@@ -2226,6 +2637,17 @@ app.get('/api/export', (req, res) => {
       .prepare(
         `SELECT id, name, quantity, calories, protein, carbs, fats, created_at AS createdAt
          FROM saved_meals WHERE user_id = ? ORDER BY id ASC`
+      )
+      .all(userId),
+    goals: listGoals(userId),
+    visionPins: db
+      .prepare('SELECT id, kind, text, image_url AS imageUrl, created_at AS createdAt FROM vision_pins WHERE user_id = ? ORDER BY id ASC')
+      .all(userId),
+    mealPlanEntries: db
+      .prepare(
+        `SELECT id, week_start AS weekStart, day_index AS dayIndex, slot, saved_meal_id AS savedMealId, name, quantity,
+                calories, protein, carbs, fats
+         FROM meal_plan_entries WHERE user_id = ? ORDER BY week_start ASC, day_index ASC, slot ASC`
       )
       .all(userId),
     studyReflections: db
@@ -2345,5 +2767,5 @@ app.use((err, _req, res, next) => {
 });
 
 app.listen(PORT, '0.0.0.0', () => {
-  console.log(`Cadence server listening on http://0.0.0.0:${PORT}`);
+  console.log(`Cindell server listening on http://0.0.0.0:${PORT}`);
 });

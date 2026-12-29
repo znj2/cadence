@@ -1074,7 +1074,7 @@ function WeeklyWrapCard({
         <div className={`wrap-card ${loading ? 'is-loading' : ''}`} aria-label={`${username}'s Weekly Wrap`}>
           <div className="wrap-card-glow" aria-hidden="true" />
           <div className="wrap-card-head">
-            <span className="wrap-card-brand">Cadence · Weekly Wrap</span>
+            <span className="wrap-card-brand">Cindell · Weekly Wrap</span>
             <span className="wrap-card-dates">
               {formatMonthDay(wrap.start)} – {formatMDY(wrap.end)}
             </span>
@@ -1298,7 +1298,7 @@ export function StatsPage({ active, selectedDate, day, username }: StatsPageProp
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.download = `cadence-export-${username.toLowerCase()}-${todayKey()}.json`;
+      link.download = `cindell-export-${username.toLowerCase()}-${todayKey()}.json`;
       document.body.appendChild(link);
       link.click();
       link.remove();

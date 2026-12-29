@@ -26,7 +26,6 @@ import { GoalModals, type GoalEditor } from '../components/GoalModals';
 import { HabitTracker } from '../components/HabitTracker';
 import { Modal } from '../components/Modal';
 import { TimeblockStrip } from '../components/TimeblockStrip';
-import { TimeCapsuleSection } from '../components/TimeCapsule';
 import { useToast } from '../components/Toast';
 import {
   addDaysKey,
@@ -488,8 +487,6 @@ export function OverviewPage({ day, username, selectedDate, onDayUpdate, onNavig
       </section>
 
       <TimeblockStrip date={selectedDate} blocks={day.blocks} onOpenPlanning={() => onNavigate('planning')} />
-
-      <TimeCapsuleSection />
 
       <div className="bento">
         <HabitTracker date={selectedDate} habits={day.habits} onDayUpdate={onDayUpdate} />

@@ -31,7 +31,7 @@ export function Sidebar({
         <div className="sidebar-head">
           <div className="brand">
             <LogoMark size={34} />
-            <span className="brand-name">Cadence</span>
+            <span className="brand-name">Cindell</span>
             <span className="brand-tag">OS</span>
           </div>
           <button type="button" className="icon-btn sidebar-close" onClick={onClose} aria-label="Close navigation">

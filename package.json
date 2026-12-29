@@ -6,7 +6,7 @@
     "node": ">=24 <25"
   },
   "type": "module",
-  "description": "Cadence — a calm, sharp personal productivity and life-tracking PWA.",
+  "description": "Cindell — a calm, sharp personal productivity and life-tracking PWA.",
   "scripts": {
     "dev": "concurrently -k -n api,web -c green,cyan \"PORT=8787 node --watch server/index.js\" \"vite --host 0.0.0.0 --port 3000\"",
     "build": "tsc --noEmit && vite build",

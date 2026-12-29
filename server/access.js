@@ -4,7 +4,7 @@
 // sign-ups are closed and only founder emails can sign in.
 
 export const WAITLIST_URL = 'https://tally.so/r/jex1vE';
-export const WAITLIST_MESSAGE = 'Cadence opens to everyone soon. Join the 2027 waitlist for early access.';
+export const WAITLIST_MESSAGE = 'Cindell opens to everyone soon. Join the 2027 waitlist for early access.';
 
 export function waitlistModeEnabled() {
   const raw = typeof process.env.WAITLIST_MODE === 'string' ? process.env.WAITLIST_MODE.trim().toLowerCase() : '';

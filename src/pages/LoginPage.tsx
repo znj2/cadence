@@ -159,14 +159,14 @@ export function LoginPage({ theme, config, onThemeChange, onLogin }: LoginPagePr
       <div className="login-top">
         <div className="brand login-brand">
           <LogoMark size={34} />
-          <span className="brand-name">Cadence</span>
+          <span className="brand-name">Cindell</span>
           <span className="brand-tag">OS</span>
         </div>
         <ThemeSelector theme={theme} onChange={onThemeChange} />
       </div>
 
       <div className="login-shell">
-        <section className="login-aside" aria-label="About Cadence">
+        <section className="login-aside" aria-label="About Cindell">
           <div className="login-aside-grid" aria-hidden="true" />
           <div className="login-aside-orbit" aria-hidden="true">
             <span className="orbit-ring orbit-ring-1" />
@@ -301,10 +301,10 @@ export function LoginPage({ theme, config, onThemeChange, onLogin }: LoginPagePr
             <>
               <div className="login-card-head">
                 <span className="eyebrow">{waitlistMode ? 'Owner login' : 'Welcome back'}</span>
-                <h2>Sign in to Cadence</h2>
+                <h2>Sign in to Cindell</h2>
                 <p>
                   {waitlistMode
-                    ? 'Pre-launch waitlist mode is on. Only the Cadence owners can sign in before launch.'
+                    ? 'Pre-launch waitlist mode is on. Only the Cindell owners can sign in before launch.'
                     : 'Use your email and password.'}
                 </p>
               </div>
@@ -378,7 +378,7 @@ export function LoginPage({ theme, config, onThemeChange, onLogin }: LoginPagePr
               ) : (
                 <>
                   <p className="auth-switch">
-                    New to Cadence?{' '}
+                    New to Cindell?{' '}
                     <button type="button" className="link-btn" onClick={() => go('signup')}>
                       Start 7-Day Free Trial
                     </button>
@@ -401,7 +401,7 @@ export function LoginPage({ theme, config, onThemeChange, onLogin }: LoginPagePr
         </section>
       </div>
 
-      <p className="login-foot">Cadence · A calmer way to run your day.</p>
+      <p className="login-foot">Cindell · A calmer way to run your day.</p>
     </div>
   );
 }

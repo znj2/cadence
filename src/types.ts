@@ -1,4 +1,4 @@
-export type PageKey = 'overview' | 'planning' | 'study' | 'fitness' | 'stats';
+export type PageKey = 'overview' | 'planning' | 'study' | 'fitness' | 'goals' | 'stats';
 export type Theme = 'obsidian' | 'paper' | 'slate';
 export type PlanningCategory = 'deep' | 'study' | 'fitness' | 'personal' | 'break' | 'admin';
 
@@ -215,6 +215,71 @@ export interface SavedMeal {
   carbs: number;
   fats: number;
   createdAt: string;
+}
+
+export type MealSlot = 'breakfast' | 'lunch' | 'dinner' | 'snacks';
+
+export interface MealPlanEntry {
+  id: number;
+  weekStart: string;
+  dayIndex: number;
+  slot: MealSlot;
+  savedMealId: number | null;
+  name: string;
+  quantity: string;
+  calories: number;
+  protein: number;
+  carbs: number;
+  fats: number;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface NutritionEstimate {
+  name: string;
+  quantity: string;
+  calories: number;
+  protein: number;
+  carbs: number;
+  fats: number;
+}
+
+export interface NutritionEstimateResponse {
+  estimate: NutritionEstimate;
+  items: Array<{ name: string; quantity: string; calories: number; protein: number; carbs: number; fats: number }>;
+  totals: { calories: number; protein: number; carbs: number; fats: number };
+  engine: 'ai' | 'builtin';
+  model: string | null;
+  notice: string | null;
+}
+
+export interface GoalMilestone {
+  id: number;
+  goalId: number;
+  title: string;
+  done: boolean;
+  position: number;
+}
+
+export interface Goal {
+  id: number;
+  title: string;
+  why: string;
+  notes: string;
+  position: number;
+  milestones: GoalMilestone[];
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export type VisionPinKind = 'quote' | 'reminder' | 'image';
+
+export interface VisionPin {
+  id: number;
+  kind: VisionPinKind;
+  text: string;
+  imageUrl: string;
+  createdAt?: string;
 }
 
 export interface LastExerciseLog {

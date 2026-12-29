@@ -79,7 +79,7 @@ export function LandingPage({ config, onSignIn, onSignUp }: LandingPageProps) {
   const standardPlans = pricing.standard.length > 0 ? pricing.standard : FALLBACK_PRICING.standard;
   const foundingOpen = pricing.foundingOpen;
   const loginLabel = waitlistMode ? 'Founder Login' : 'Sign In';
-  const loginHint = waitlistMode ? 'Owner login for Cadence' : undefined;
+  const loginHint = waitlistMode ? 'Owner login for Cindell' : undefined;
   const heroCtaLabel = waitlistMode ? 'Join the 2027 Waitlist' : 'Start 7-Day Free Trial';
   const year = new Date().getFullYear();
   const cta = { waitlistMode, waitlistUrl, onSignUp };
@@ -88,9 +88,9 @@ export function LandingPage({ config, onSignIn, onSignUp }: LandingPageProps) {
     <div className="lp" id="top">
       <header className="lp-nav">
         <div className="lp-nav-inner">
-          <a className="brand lp-brand" href="#top" aria-label="Cadence OS home">
+          <a className="brand lp-brand" href="#top" aria-label="Cindell OS home">
             <LogoMark size={34} />
-            <span className="brand-name">Cadence</span>
+            <span className="brand-name">Cindell</span>
             <span className="brand-tag">OS</span>
           </a>
           <nav className="lp-nav-links" aria-label="Primary">
@@ -150,7 +150,7 @@ export function LandingPage({ config, onSignIn, onSignUp }: LandingPageProps) {
                 ? 'Invites open in 2027 · The first 20 members lock founding pricing for life.'
                 : 'Free for 7 days · Every feature included · Pick a plan on Day 8.'}
             </p>
-            <ul className="lp-pillars" aria-label="What Cadence brings together">
+            <ul className="lp-pillars" aria-label="What Cindell brings together">
               {['Daily Score', 'Timeblocking', 'Deep Focus', 'Workout Splits', 'Nutrition', 'Screen Time'].map(
                 (item) => (
                   <li key={item}>{item}</li>
@@ -163,7 +163,7 @@ export function LandingPage({ config, onSignIn, onSignUp }: LandingPageProps) {
         <section className="lp-section lp-features" id="features" aria-labelledby="lp-features-title">
           <div className="lp-wrap">
             <header className="lp-section-head">
-              <span className="lp-eyebrow">The Cadence system</span>
+              <span className="lp-eyebrow">The Cindell system</span>
               <h2 className="lp-h2" id="lp-features-title">
                 Everything a well-lived day needs. <span>Nothing that shouts.</span>
               </h2>
@@ -335,9 +335,9 @@ export function LandingPage({ config, onSignIn, onSignUp }: LandingPageProps) {
 
       <footer className="lp-footer">
         <div className="lp-wrap lp-footer-inner">
-          <a className="brand lp-brand" href="#top" aria-label="Cadence OS home">
+          <a className="brand lp-brand" href="#top" aria-label="Cindell OS home">
             <LogoMark size={28} />
-            <span className="brand-name">Cadence</span>
+            <span className="brand-name">Cindell</span>
             <span className="brand-tag">OS</span>
           </a>
           <nav className="lp-footer-links" aria-label="Footer">
@@ -357,7 +357,7 @@ export function LandingPage({ config, onSignIn, onSignUp }: LandingPageProps) {
             )}
           </nav>
           <p className="lp-footer-note">
-            © {year} Cadence OS · A quieter operating system for a well-lived day.
+            © {year} Cindell OS · A quieter operating system for a well-lived day.
           </p>
         </div>
       </footer>

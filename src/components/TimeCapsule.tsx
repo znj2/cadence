@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Hourglass, Loader2, Lock, LockOpen, Plus, RotateCw, Trash2 } from 'lucide-react';
+import { ChevronDown, Hourglass, Loader2, Lock, LockOpen, Plus, RotateCw, Trash2 } from 'lucide-react';
 import { api, errorMessage } from '../api';
 import { Modal } from './Modal';
 import { useToast } from './Toast';
@@ -31,8 +31,14 @@ function snapshotItems(snapshot: TimeCapsuleSnapshot): { label: string; value: s
   ];
 }
 
-export function TimeCapsuleSection() {
+interface TimeCapsuleSectionProps {
+  collapsible?: boolean;
+  defaultOpen?: boolean;
+}
+
+export function TimeCapsuleSection({ collapsible = false, defaultOpen = !collapsible }: TimeCapsuleSectionProps = {}) {
   const { notify } = useToast();
+  const [collapsed, setCollapsed] = useState(collapsible ? !defaultOpen : false);
   const [capsules, setCapsules] = useState<TimeCapsule[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -122,6 +128,7 @@ export function TimeCapsuleSection() {
       });
       setCapsules((current) => [response.capsule, ...current]);
       setComposeOpen(false);
+      if (collapsible) setCollapsed(false);
       notify(
         response.capsule.unlocked
           ? 'Time capsule saved and opened.'
@@ -166,12 +173,33 @@ export function TimeCapsuleSection() {
             </p>
           </div>
         </div>
-        <button type="button" className="btn btn-primary btn-sm" onClick={openCompose}>
-          <Plus size={14} aria-hidden="true" />
-          Write a letter
-        </button>
+        <div className="capsule-head-actions">
+          {collapsible && (
+            <span className="count-pill">
+              {capsules.length} {capsules.length === 1 ? 'capsule' : 'capsules'}
+            </span>
+          )}
+          <button type="button" className="btn btn-primary btn-sm" onClick={openCompose}>
+            <Plus size={14} aria-hidden="true" />
+            Write a letter
+          </button>
+          {collapsible && (
+            <button
+              type="button"
+              className="icon-btn icon-btn-sm capsule-collapse-btn"
+              onClick={() => setCollapsed((value) => !value)}
+              aria-expanded={!collapsed}
+              aria-controls="capsule-body"
+              aria-label={collapsed ? 'Expand Time Capsule' : 'Collapse Time Capsule'}
+              title={collapsed ? 'Expand Time Capsule' : 'Collapse Time Capsule'}
+            >
+              <ChevronDown size={16} aria-hidden="true" />
+            </button>
+          )}
+        </div>
       </div>
 
+      <div id="capsule-body" hidden={collapsed}>
       {loading && capsules.length === 0 ? (
         <div className="capsule-state" role="status">
           <Loader2 size={15} className="spin" aria-hidden="true" />
@@ -276,6 +304,7 @@ export function TimeCapsuleSection() {
           })}
         </ul>
       )}
+      </div>
 
       {composeOpen && (
         <Modal

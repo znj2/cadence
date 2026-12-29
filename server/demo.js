@@ -60,31 +60,159 @@ const DEMO_EVENING_CHECKINS = [
   [0, 4, 'Strong day. Tomorrow: finish the problem set before the gym.'],
 ];
 
-// Existing demo workspaces seeded before weekly wins and evening check-ins existed get
-// those showcase rows once. Only runs for the demo account, and only when both tables
-// are empty for it, so nothing a person entered is ever overwritten.
-export function backfillDemoShowcase(db, userId, today) {
-  const winCount = Number(db.prepare('SELECT COUNT(*) AS count FROM weekly_wins WHERE user_id = ?').get(userId)?.count || 0);
-  const checkinCount = Number(
-    db.prepare('SELECT COUNT(*) AS count FROM day_checkins WHERE user_id = ?').get(userId)?.count || 0
+/* Showcase rows for the Goals & Vision page. */
+const DEMO_GOALS = [
+  {
+    title: 'Finish the first draft of my thesis',
+    why: 'I want to hand in work I am proud of, and prove to myself that steady days beat last-minute panic.',
+    notes: 'Supervisor meeting is every second Thursday. Send the outline before the next one.',
+    milestones: [
+      ['Write the literature review', true],
+      ['Finish chapter 2 methods', true],
+      ['Run the main analysis', false],
+      ['Draft the discussion', false],
+      ['Send the full draft to my supervisor', false],
+    ],
+  },
+  {
+    title: 'Build a stronger, calmer body',
+    why: 'Training four times a week keeps my head clear and my energy steady through exam season.',
+    notes: 'Morning sessions work best. Prep lunch the night before.',
+    milestones: [
+      ['Train four weeks without missing a planned day', true],
+      ['Add 10 kg to my squat', false],
+      ['Run 5K in under 28 minutes', false],
+    ],
+  },
+  {
+    title: 'Read 12 books this year',
+    why: 'I want to trade late-night scrolling for pages that actually stay with me.',
+    notes: '',
+    milestones: [
+      ['Read 3 books', true],
+      ['Read 6 books', false],
+      ['Read 9 books', false],
+      ['Read 12 books', false],
+    ],
+  },
+];
+
+const DEMO_VISION_PINS = [
+  { kind: 'quote', text: 'Discipline is choosing between what you want now and what you want most.' },
+  { kind: 'reminder', text: 'Phone in the drawer for the first deep work block.' },
+  { kind: 'quote', text: 'Small days, repeated, become a life you are proud of.' },
+  { kind: 'reminder', text: 'Lights out by 11. Tomorrow starts tonight.' },
+];
+
+function insertDemoGoals(db, userId) {
+  const now = new Date().toISOString();
+  const insertGoal = db.prepare(
+    'INSERT INTO goals (user_id, title, why, notes, position, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
   );
-  if (winCount > 0 || checkinCount > 0) return false;
+  const insertStep = db.prepare(
+    'INSERT INTO goal_milestones (user_id, goal_id, title, done, position, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+  );
+  DEMO_GOALS.forEach((goal, position) => {
+    const info = insertGoal.run(userId, goal.title, goal.why, goal.notes, position, now, now);
+    const goalId = Number(info.lastInsertRowid);
+    goal.milestones.forEach(([title, done], stepPosition) => {
+      insertStep.run(userId, goalId, title, done ? 1 : 0, stepPosition, now, now);
+    });
+  });
+}
+
+function insertDemoVisionPins(db, userId) {
+  const now = new Date().toISOString();
+  const insertPin = db.prepare(
+    "INSERT INTO vision_pins (user_id, kind, text, image_url, created_at) VALUES (?, ?, ?, '', ?)"
+  );
+  // Insert in reverse so the first quote shows at the top (the list is newest first).
+  [...DEMO_VISION_PINS].reverse().forEach((pin) => insertPin.run(userId, pin.kind, pin.text, now));
+}
+
+function insertDemoMealPlan(db, userId, today) {
+  const meals = db.prepare('SELECT * FROM saved_meals WHERE user_id = ? ORDER BY id ASC').all(userId);
+  if (meals.length < 5) return;
   const now = new Date().toISOString();
   const weekStart = addDays(today, -((weekdayFor(today) + 6) % 7));
-  const insertWin = db.prepare(
-    'INSERT INTO weekly_wins (user_id, week_start, position, title, done, updated_at) VALUES (?, ?, ?, ?, ?, ?)'
+  const insertPlan = db.prepare(
+    `INSERT INTO meal_plan_entries (user_id, week_start, day_index, slot, saved_meal_id, name, quantity, calories, protein, carbs, fats, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(user_id, week_start, day_index, slot) DO NOTHING`
   );
-  DEMO_WEEKLY_WINS.forEach(([title, done], position) => {
-    insertWin.run(userId, weekStart, position, title, done ? 1 : 0, now);
+  // Saved meal index per day (Monday first): breakfast, lunch, dinner, snacks.
+  const week = [
+    [4, 1, 3, 2],
+    [0, 1, 1, 2],
+    [4, 1, 3, 0],
+    [0, 1, 1, 2],
+    [4, 1, 3, 2],
+    [0, 1, 3, null],
+    [4, 1, 3, null],
+  ];
+  const slots = ['breakfast', 'lunch', 'dinner', 'snacks'];
+  week.forEach((mealIndexes, dayIndex) => {
+    slots.forEach((slot, slotIndex) => {
+      const mealIndex = mealIndexes[slotIndex];
+      if (mealIndex === null || mealIndex === undefined) return;
+      const meal = meals[mealIndex % meals.length];
+      insertPlan.run(
+        userId,
+        weekStart,
+        dayIndex,
+        slot,
+        meal.id,
+        meal.name,
+        meal.quantity || '',
+        meal.calories,
+        meal.protein,
+        meal.carbs,
+        meal.fats,
+        now,
+        now
+      );
+    });
   });
-  const insertCheckin = db.prepare(
-    'INSERT INTO day_checkins (user_id, date, mood, note, updated_at) VALUES (?, ?, ?, ?, ?)'
-  );
-  for (const [offset, mood, note] of DEMO_EVENING_CHECKINS) {
-    const date = addDays(today, -offset);
-    insertCheckin.run(userId, date, mood, note, `${date}T21:45:00.000Z`);
+}
+
+// Existing demo workspaces seeded before newer showcase features existed get those rows
+// once. Only runs for the demo account, and only when a table is empty for it, so nothing
+// a person entered is ever overwritten.
+export function backfillDemoShowcase(db, userId, today) {
+  let changed = false;
+  const countOf = (table) =>
+    Number(db.prepare(`SELECT COUNT(*) AS count FROM ${table} WHERE user_id = ?`).get(userId)?.count || 0);
+  if (countOf('weekly_wins') === 0 && countOf('day_checkins') === 0) {
+    const now = new Date().toISOString();
+    const weekStart = addDays(today, -((weekdayFor(today) + 6) % 7));
+    const insertWin = db.prepare(
+      'INSERT INTO weekly_wins (user_id, week_start, position, title, done, updated_at) VALUES (?, ?, ?, ?, ?, ?)'
+    );
+    DEMO_WEEKLY_WINS.forEach(([title, done], position) => {
+      insertWin.run(userId, weekStart, position, title, done ? 1 : 0, now);
+    });
+    const insertCheckin = db.prepare(
+      'INSERT INTO day_checkins (user_id, date, mood, note, updated_at) VALUES (?, ?, ?, ?, ?)'
+    );
+    for (const [offset, mood, note] of DEMO_EVENING_CHECKINS) {
+      const date = addDays(today, -offset);
+      insertCheckin.run(userId, date, mood, note, `${date}T21:45:00.000Z`);
+    }
+    changed = true;
   }
-  return true;
+  if (countOf('goals') === 0) {
+    insertDemoGoals(db, userId);
+    changed = true;
+  }
+  if (countOf('vision_pins') === 0) {
+    insertDemoVisionPins(db, userId);
+    changed = true;
+  }
+  if (countOf('meal_plan_entries') === 0) {
+    insertDemoMealPlan(db, userId, today);
+    changed = true;
+  }
+  return changed;
 }
 
 function addDays(dateKey, delta) {
@@ -510,6 +638,10 @@ const USER_TABLES = [
   'workout_sessions',
   'food_entries',
   'saved_meals',
+  'goal_milestones',
+  'goals',
+  'vision_pins',
+  'meal_plan_entries',
   'companion_rewards',
   'companion_unlocks',
   'planning_notes',
@@ -967,6 +1099,11 @@ export function seedDemoWorkspace(db, userId, today) {
     addDays(today, 45),
     now
   );
+
+  /* Goals & Vision showcase, plus this week's meal plan */
+  insertDemoGoals(db, userId);
+  insertDemoVisionPins(db, userId);
+  insertDemoMealPlan(db, userId, today);
 
   /* Goals and preferences */
   db.prepare(
