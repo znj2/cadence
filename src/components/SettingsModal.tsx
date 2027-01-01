@@ -9,8 +9,8 @@ interface SettingsModalProps {
 }
 
 /**
- * Settings for the demo account only. The caller renders this modal only when
- * the signed-in user is maya@example.com, so regular accounts never see it.
+ * Settings for the demo account only. The caller renders this modal only when the
+ * signed-in user is maya@example.com, so regular accounts never see it.
  */
 export function SettingsModal({ open, onClose, onEnterManual, onPlayShowcase }: SettingsModalProps) {
   return (
@@ -54,13 +54,13 @@ export function SettingsModal({ open, onClose, onEnterManual, onPlayShowcase }: 
             <div className="settings-demo-option-copy">
               <span className="settings-demo-option-title">Auto-Showcase</span>
               <span className="settings-demo-option-text">
-                Hands-free climb from 58% to 100%: habits, water, reading and study on Overview, quick Plan and Train
-                flashes, then Stats with the Weekly Wrap reveal. Tap or press Esc to stop.
+                A 20-second single-screen Reel: the ring sweeps from 42% to 100% while habits tick, focus, hydration
+                and study climb, and the weekly heatmap lights up. Tap or press Esc to stop.
               </span>
             </div>
             <button type="button" className="btn btn-primary" onClick={onPlayShowcase}>
               <Play size={15} aria-hidden="true" />
-              Play Auto-Showcase (15s Reel)
+              Play Auto-Showcase (20s Reel)
             </button>
           </div>
         </div>

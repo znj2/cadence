@@ -1,11 +1,11 @@
 /*
  * Demo Mode sandbox for screen recording.
  *
- * Demo Mode is available only to the demo account (maya@example.com). It lives
- * fully in memory on this device: an API interceptor answers every request from
- * this store, so no call reaches the server and no real database record is read
- * or written while Demo Mode is on. Leaving Demo Mode removes the interceptor
- * and the app reloads the signed-in user's real workspace.
+ * Demo Mode is available only to maya@example.com. It lives fully in memory on
+ * this device: an API interceptor answers every request from this store, so no
+ * call reaches the server and no real database record is read or written while
+ * Demo Mode is on. Leaving Demo Mode removes the interceptor and the app reloads
+ * the signed-in user's real workspace.
  */
 
 import { setApiInterceptor, type ApiInterceptorOptions } from '../api';
@@ -56,7 +56,7 @@ import type {
 
 export const DEMO_ACCOUNT_EMAIL = 'maya@example.com';
 
-/** Only the demo account can use Demo Mode. Regular accounts never see its controls. */
+/** Only maya@example.com can use Demo Mode. All other users never see its controls. */
 export function isDemoAccount(user: { email?: string | null } | null | undefined): boolean {
   return Boolean(user && typeof user.email === 'string' && user.email.trim().toLowerCase() === DEMO_ACCOUNT_EMAIL);
 }

@@ -9,12 +9,20 @@ import { MobileNav } from './components/MobileNav';
 import { PaywallScreen } from './components/PaywallScreen';
 import { PricingScreen } from './components/PricingScreen';
 import { SettingsModal } from './components/SettingsModal';
+import { ShowcaseView } from './components/ShowcaseView';
 import { Sidebar } from './components/Sidebar';
 import { ToastProvider, useToast } from './components/Toast';
 import { Topbar } from './components/Topbar';
 import { TrialBar } from './components/TrialBar';
 import { todayKey } from './lib/date';
 import { demoActions, getDemoSnapshot, isDemoAccount, subscribeDemo } from './lib/demo';
+import {
+  SHOWCASE_DURATION_MS,
+  SHOWCASE_TIMELINE,
+  applyShowcaseAction,
+  createShowcaseState,
+} from './lib/showcase';
+import type { ShowcaseState } from './lib/showcase';
 import { FitnessPage } from './pages/FitnessPage';
 import { GoalsPage } from './pages/GoalsPage';
 import { LoginPage } from './pages/LoginPage';
@@ -116,6 +124,7 @@ function AppContent() {
   const [rewardPulse, setRewardPulse] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [pageEpoch, setPageEpoch] = useState(0);
+  const [showcase, setShowcase] = useState<ShowcaseState>(() => createShowcaseState());
 
   // Demo Mode is an in-memory sandbox for maya@example.com only. The extra guard keeps
   // every demo behaviour off for any other account, even if state were triggered by hand.
@@ -158,6 +167,7 @@ function AppContent() {
     clearAutoTimers();
     removeAutoListeners();
     demoActions.exit();
+    setShowcase(createShowcaseState());
     const previous = prevViewRef.current;
     prevViewRef.current = null;
     if (previous) setPage(previous.page);
@@ -192,62 +202,21 @@ function AppContent() {
     setPricingOpen(false);
     if (!demoActions.start(userRef.current?.email, true)) return;
 
+    setShowcase(createShowcaseState());
+    setPage('overview');
+    window.scrollTo(0, 0);
+
     const schedule = (delay: number, run: () => void) => {
       autoTimersRef.current.push(window.setTimeout(run, delay));
     };
-    const goTo = (nextPage: PageKey) => {
-      setPage(nextPage);
-      setPageEpoch((value) => value + 1);
-      window.scrollTo(0, 0);
-    };
-    setPage('overview');
-    setPageEpoch((value) => value + 1);
-    window.scrollTo(0, 0);
 
-    // 0.0s–5.5s · Overview: cascading stat climb from 58% to 100%.
-    // Water and reading steps are at least 550ms apart so each value settles before the next roll.
-    schedule(350, () => demoActions.tickHabit(1)); // 11d -> 12d
-    schedule(650, () => demoActions.tickHabit(2)); // 14d -> 15d
-    schedule(950, () => demoActions.tickHabit(3)); // 7d -> 8d
-    schedule(1250, () => demoActions.tickHabit(4));
-    schedule(1500, () => demoActions.logWater(1250)); // 1.25 L
-    schedule(2050, () => demoActions.logWater(2000)); // 2.0 L · 74%
-    schedule(2700, () => demoActions.logWater(2500)); // 2.5 L
-    schedule(2900, () => demoActions.logReading(10)); // 10 pages
-    schedule(3500, () => demoActions.logReading(20)); // 20 pages
-    schedule(3700, () => demoActions.completeTask(4));
-    schedule(3900, () => demoActions.completeTask(5)); // 89%
-    schedule(4450, () => demoActions.addStudy(60)); // 1h 15m -> 2h 15m
-    schedule(4550, () => demoActions.logWorkoutSet()); // 12kg × 12 · 100%
-    schedule(4600, () => demoActions.levelUpCompanion()); // Level 6 -> Level 7
-
-    // 5.5s–6.5s · Plan quick flash: completed daily win.
-    schedule(5500, () => {
-      demoActions.completeWin(0);
-      goTo('planning');
-    });
-    schedule(5620, () => {
-      // Center the weekly wins card so the ticked win is on camera on small screens.
-      document.querySelector('.tm-wins')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    });
-    // 6.5s–7.5s · Train & Fuel quick flash: logged set and adherence at 100%.
-    schedule(6500, () => goTo('fitness'));
-
-    // 7.5s–10.5s · Stats: today's heatmap square, consistency, study hours and Weekly Wrap.
-    schedule(7500, () => goTo('stats'));
-    schedule(7580, () => {
-      document.querySelector('.an-heat-card')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      // On narrow screens the grid scrolls sideways; bring today's rightmost square into view.
-      const scroller = document.querySelector('.an-heat-scroll');
-      if (scroller) scroller.scrollLeft = scroller.scrollWidth;
-    });
-    schedule(7950, () => demoActions.illuminateToday());
-    schedule(8850, () => {
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-      demoActions.revealWrap();
-    });
-    schedule(9150, () => demoActions.boostStats());
-    schedule(10700, () => exitDemoMode());
+    // Single-screen 20s Reel: 0–2.5s opening hold, 2.5–15.5s stat climb, 15.5–20s clean ending hold.
+    for (const step of SHOWCASE_TIMELINE) {
+      schedule(step.at, () => {
+        setShowcase((current) => applyShowcaseAction(current, step.action));
+      });
+    }
+    schedule(SHOWCASE_DURATION_MS, () => exitDemoMode());
 
     // A tap anywhere or Esc leaves the showcase at once. Cancel on the capture phase of
     // the click itself so the tap can never reach a button in the restored workspace.
@@ -557,8 +526,13 @@ function AppContent() {
     );
   }
 
+  // Auto-Showcase replaces the whole app shell with the single-screen Reel view.
+  // No banners, toolbars, navigation or demo chrome are rendered while it runs.
+  if (demoActive && demoSnap.auto) {
+    return <ShowcaseView state={showcase} />;
+  }
+
   const dayReady = effectiveDay !== null && effectiveDay.date === effectiveSelectedDate;
-  const wrapHeld = demoActive && demoSnap.auto && !demoSnap.wrapRevealed;
 
   return (
     <div className="app-shell">
@@ -640,7 +614,6 @@ function AppContent() {
                   selectedDate={effectiveSelectedDate}
                   day={effectiveDay}
                   username={user.username}
-                  wrapHeld={wrapHeld}
                 />
               </div>
             </>
