@@ -29,6 +29,7 @@ import {
 } from 'lucide-react';
 import { api, errorMessage } from '../api';
 import { formatNum } from '../lib/date';
+import { AnimatedNumber } from './AnimatedNumber';
 import type { CompanionCategory, CompanionItem, CompanionType, DayBundle, DayResponse } from '../types';
 import { CompanionArt } from './CompanionArt';
 import { useToast } from './Toast';
@@ -107,7 +108,9 @@ export function CompanionWidget({
   const [burst, setBurst] = useState(false);
   const [eating, setEating] = useState<{ id: string; name: string } | null>(null);
   const [snackNote, setSnackNote] = useState<string | null>(null);
+  const [levelBurst, setLevelBurst] = useState(false);
   const eatTimer = useRef<number | null>(null);
+  const previousLevelRef = useRef(companion.level);
 
   const components = day.progress.components;
   const habitsMet = day.habits.length > 0 && day.habits.every((habit) => habit.done);
@@ -136,6 +139,18 @@ export function CompanionWidget({
     },
     []
   );
+
+  // A level up makes the mini companion hop once so the change reads clearly on camera.
+  useEffect(() => {
+    if (companion.level > previousLevelRef.current) {
+      setLevelBurst(true);
+      const timer = window.setTimeout(() => setLevelBurst(false), 1100);
+      previousLevelRef.current = companion.level;
+      return () => window.clearTimeout(timer);
+    }
+    previousLevelRef.current = companion.level;
+    return undefined;
+  }, [companion.level]);
 
   useEffect(() => {
     if (!open) return;
@@ -220,7 +235,7 @@ export function CompanionWidget({
       {!open && (
         <button
           type="button"
-          className={`companion-launcher ${bonusReady && !bonusClaimed ? 'is-ready' : ''}`}
+          className={`companion-launcher ${bonusReady && !bonusClaimed ? 'is-ready' : ''} ${levelBurst ? 'is-level-up' : ''}`}
           onClick={() => onOpenChange(true)}
           aria-label={`Open companion ${petName}`}
           aria-expanded={false}
@@ -236,7 +251,9 @@ export function CompanionWidget({
           </span>
           <span className="companion-launcher-text">
             <span className="companion-launcher-name">{petName}</span>
-            <span className="companion-launcher-level">Lv {companion.level}</span>
+            <span className="companion-launcher-level">
+              <AnimatedNumber value={companion.level} format={(value) => `Lv ${Math.round(value)}`} />
+            </span>
           </span>
           {bonusReady && !bonusClaimed && <span className="companion-ready-dot" aria-hidden="true" />}
         </button>

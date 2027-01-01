@@ -911,7 +911,7 @@ input[type='number']::-webkit-outer-spin-button {
   height: 100%;
   border-radius: 999px;
   background: var(--accent);
-  transition: width 0.55s var(--ease-out), background-color 0.25s ease;
+  transition: width 450ms ease-out, background-color 250ms ease;
 }
 .meter-fill.is-full {
   background: var(--accent-strong);

@@ -109,6 +109,8 @@ export interface Habit {
   name: string;
   createdDate: string;
   done: boolean;
+  // Present in the in-memory Demo Mode sandbox only; normal records omit it.
+  streak?: number;
 }
 
 export type StudyColor = 'sage' | 'sky' | 'amber' | 'violet' | 'slate' | 'clay';

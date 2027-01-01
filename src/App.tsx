@@ -1,17 +1,20 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { AlertCircle, Loader2, RotateCw } from 'lucide-react';
 import { api, ApiError, errorMessage } from './api';
 import { ChangePasswordModal } from './components/ChangePasswordModal';
 import { CompanionWidget } from './components/CompanionWidget';
+import { DemoToolbar } from './components/DemoToolbar';
 import { LogoMark } from './components/Logo';
 import { MobileNav } from './components/MobileNav';
 import { PaywallScreen } from './components/PaywallScreen';
 import { PricingScreen } from './components/PricingScreen';
+import { SettingsModal } from './components/SettingsModal';
 import { Sidebar } from './components/Sidebar';
 import { ToastProvider, useToast } from './components/Toast';
 import { Topbar } from './components/Topbar';
 import { TrialBar } from './components/TrialBar';
 import { todayKey } from './lib/date';
+import { demoActions, getDemoSnapshot, isDemoAccount, subscribeDemo } from './lib/demo';
 import { FitnessPage } from './pages/FitnessPage';
 import { GoalsPage } from './pages/GoalsPage';
 import { LoginPage } from './pages/LoginPage';
@@ -111,12 +114,160 @@ function AppContent() {
   const [passwordOpen, setPasswordOpen] = useState(false);
   const [pricingOpen, setPricingOpen] = useState(false);
   const [rewardPulse, setRewardPulse] = useState(0);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [pageEpoch, setPageEpoch] = useState(0);
+
+  // Demo Mode is an in-memory sandbox for maya@example.com only. The extra guard keeps
+  // every demo behaviour off for any other account, even if state were triggered by hand.
+  const demoSnap = useSyncExternalStore(subscribeDemo, getDemoSnapshot, getDemoSnapshot);
+  const demoEligible = isDemoAccount(user);
+  const demoActive = demoEligible && demoSnap.active;
+  const effectiveDay = demoActive ? demoSnap.day : day;
+  const effectiveSelectedDate = demoActive && demoSnap.date ? demoSnap.date : selectedDate;
 
   const selectedDateRef = useRef(selectedDate);
   selectedDateRef.current = selectedDate;
   const userRef = useRef(user);
   userRef.current = user;
   const lastRewardCheckRef = useRef('');
+  const demoRef = useRef({ active: demoActive, eligible: demoEligible });
+  demoRef.current = { active: demoActive, eligible: demoEligible };
+  const autoTimersRef = useRef<number[]>([]);
+  const autoPointerRef = useRef<((event: MouseEvent) => void) | null>(null);
+  const autoKeyRef = useRef<((event: KeyboardEvent) => void) | null>(null);
+  const prevViewRef = useRef<{ page: PageKey } | null>(null);
+
+  const clearAutoTimers = useCallback(() => {
+    autoTimersRef.current.forEach((id) => window.clearTimeout(id));
+    autoTimersRef.current = [];
+  }, []);
+
+  const removeAutoListeners = useCallback(() => {
+    if (autoPointerRef.current) {
+      window.removeEventListener('click', autoPointerRef.current, true);
+      autoPointerRef.current = null;
+    }
+    if (autoKeyRef.current) {
+      window.removeEventListener('keydown', autoKeyRef.current, true);
+      autoKeyRef.current = null;
+    }
+  }, []);
+
+  // Leave Demo Mode and restore the real workspace without touching saved records.
+  const exitDemoMode = useCallback(() => {
+    clearAutoTimers();
+    removeAutoListeners();
+    demoActions.exit();
+    const previous = prevViewRef.current;
+    prevViewRef.current = null;
+    if (previous) setPage(previous.page);
+    setPageEpoch((value) => value + 1);
+    setReloadNonce((value) => value + 1);
+    window.scrollTo(0, 0);
+  }, [clearAutoTimers, removeAutoListeners]);
+
+  const enterManualDemo = useCallback(() => {
+    if (!demoRef.current.eligible) return;
+    clearAutoTimers();
+    removeAutoListeners();
+    prevViewRef.current = { page };
+    setSettingsOpen(false);
+    setDrawerOpen(false);
+    setCompanionOpen(false);
+    if (!demoActions.start(userRef.current?.email, false)) return;
+    setPage('overview');
+    setPageEpoch((value) => value + 1);
+    window.scrollTo(0, 0);
+  }, [page, clearAutoTimers, removeAutoListeners]);
+
+  const startAutoShowcase = useCallback(() => {
+    if (!demoRef.current.eligible) return;
+    clearAutoTimers();
+    removeAutoListeners();
+    prevViewRef.current = { page };
+    setSettingsOpen(false);
+    setDrawerOpen(false);
+    setCompanionOpen(false);
+    setPasswordOpen(false);
+    setPricingOpen(false);
+    if (!demoActions.start(userRef.current?.email, true)) return;
+
+    const schedule = (delay: number, run: () => void) => {
+      autoTimersRef.current.push(window.setTimeout(run, delay));
+    };
+    const goTo = (nextPage: PageKey) => {
+      setPage(nextPage);
+      setPageEpoch((value) => value + 1);
+      window.scrollTo(0, 0);
+    };
+    setPage('overview');
+    setPageEpoch((value) => value + 1);
+    window.scrollTo(0, 0);
+
+    // 0.0s–5.5s · Overview: cascading stat climb from 58% to 100%.
+    // Water and reading steps are at least 550ms apart so each value settles before the next roll.
+    schedule(350, () => demoActions.tickHabit(1)); // 11d -> 12d
+    schedule(650, () => demoActions.tickHabit(2)); // 14d -> 15d
+    schedule(950, () => demoActions.tickHabit(3)); // 7d -> 8d
+    schedule(1250, () => demoActions.tickHabit(4));
+    schedule(1500, () => demoActions.logWater(1250)); // 1.25 L
+    schedule(2050, () => demoActions.logWater(2000)); // 2.0 L · 74%
+    schedule(2700, () => demoActions.logWater(2500)); // 2.5 L
+    schedule(2900, () => demoActions.logReading(10)); // 10 pages
+    schedule(3500, () => demoActions.logReading(20)); // 20 pages
+    schedule(3700, () => demoActions.completeTask(4));
+    schedule(3900, () => demoActions.completeTask(5)); // 89%
+    schedule(4450, () => demoActions.addStudy(60)); // 1h 15m -> 2h 15m
+    schedule(4550, () => demoActions.logWorkoutSet()); // 12kg × 12 · 100%
+    schedule(4600, () => demoActions.levelUpCompanion()); // Level 6 -> Level 7
+
+    // 5.5s–6.5s · Plan quick flash: completed daily win.
+    schedule(5500, () => {
+      demoActions.completeWin(0);
+      goTo('planning');
+    });
+    schedule(5620, () => {
+      // Center the weekly wins card so the ticked win is on camera on small screens.
+      document.querySelector('.tm-wins')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+    // 6.5s–7.5s · Train & Fuel quick flash: logged set and adherence at 100%.
+    schedule(6500, () => goTo('fitness'));
+
+    // 7.5s–10.5s · Stats: today's heatmap square, consistency, study hours and Weekly Wrap.
+    schedule(7500, () => goTo('stats'));
+    schedule(7580, () => {
+      document.querySelector('.an-heat-card')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      // On narrow screens the grid scrolls sideways; bring today's rightmost square into view.
+      const scroller = document.querySelector('.an-heat-scroll');
+      if (scroller) scroller.scrollLeft = scroller.scrollWidth;
+    });
+    schedule(7950, () => demoActions.illuminateToday());
+    schedule(8850, () => {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      demoActions.revealWrap();
+    });
+    schedule(9150, () => demoActions.boostStats());
+    schedule(10700, () => exitDemoMode());
+
+    // A tap anywhere or Esc leaves the showcase at once. Cancel on the capture phase of
+    // the click itself so the tap can never reach a button in the restored workspace.
+    const onTap = (event: MouseEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+      exitDemoMode();
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        exitDemoMode();
+      }
+    };
+    autoPointerRef.current = onTap;
+    autoKeyRef.current = onKey;
+    window.addEventListener('click', onTap, true);
+    window.addEventListener('keydown', onKey, true);
+  }, [page, clearAutoTimers, removeAutoListeners, exitDemoMode]);
 
   // Theme is applied to <html> so every portal and overlay follows it.
   useEffect(() => {
@@ -175,6 +326,12 @@ function AppContent() {
       setDayLoading(false);
       return;
     }
+    if (demoRef.current.active) {
+      // Demo Mode supplies its own in-memory day. Never fetch real records for it.
+      setDayLoading(false);
+      setDayError(null);
+      return;
+    }
     const controller = new AbortController();
     let cancelled = false;
     setDayLoading(true);
@@ -195,7 +352,7 @@ function AppContent() {
       cancelled = true;
       controller.abort();
     };
-  }, [user, selectedDate, reloadNonce]);
+  }, [user, selectedDate, reloadNonce, demoActive]);
 
   const applyDay = useCallback((incoming: DayBundle) => {
     if (incoming.date === selectedDateRef.current) {
@@ -211,6 +368,9 @@ function AppContent() {
     const onUnauthorized = () => {
       if (!userRef.current) return;
       lastRewardCheckRef.current = '';
+      demoActions.exit();
+      prevViewRef.current = null;
+      setSettingsOpen(false);
       setUser(null);
       setDay(null);
       setPage('overview');
@@ -239,6 +399,7 @@ function AppContent() {
   // Award the companion bonus once per day when habits, water and reading are all met.
   useEffect(() => {
     if (!user || !day || day.date !== selectedDate) return;
+    if (demoActive) return;
     const component = (key: string) => day.progress.components.find((entry) => entry.key === key);
     const water = component('water');
     const reading = component('reading');
@@ -283,24 +444,38 @@ function AppContent() {
           notify('The companion bonus could not be claimed just now. It will try again after your next change.', 'error');
         }
       });
-  }, [user, day, selectedDate, applyDay, notify]);
+  }, [user, day, selectedDate, applyDay, notify, demoActive]);
 
   const handleThemeChange = useCallback((next: Theme) => setTheme(next), []);
 
-  const handleLogin = useCallback((nextUser: User) => {
-    lastRewardCheckRef.current = '';
-    setDay(null);
-    setPage('overview');
-    setSelectedDate(todayKey());
-    setDrawerOpen(false);
-    setCompanionOpen(false);
-    setPasswordOpen(false);
-    setPricingOpen(false);
-    setRewardPulse(0);
-    setUser(nextUser);
-  }, []);
+  const handleLogin = useCallback(
+    (nextUser: User) => {
+      clearAutoTimers();
+      removeAutoListeners();
+      prevViewRef.current = null;
+      demoActions.exit();
+      lastRewardCheckRef.current = '';
+      setSettingsOpen(false);
+      setDay(null);
+      setPage('overview');
+      setSelectedDate(todayKey());
+      setDrawerOpen(false);
+      setCompanionOpen(false);
+      setPasswordOpen(false);
+      setPricingOpen(false);
+      setRewardPulse(0);
+      setUser(nextUser);
+    },
+    [clearAutoTimers, removeAutoListeners]
+  );
 
   const handleLogout = useCallback(async () => {
+    clearAutoTimers();
+    removeAutoListeners();
+    prevViewRef.current = null;
+    // Remove the demo transport first so the real logout request reaches the server.
+    demoActions.exit();
+    setSettingsOpen(false);
     try {
       await api('/api/auth/logout', { method: 'POST' });
     } catch {
@@ -318,13 +493,52 @@ function AppContent() {
     setPricingOpen(false);
     // Pick up the latest waitlist mode, founding spots and prices for the landing page.
     void loadConfig();
-  }, [loadConfig]);
+  }, [loadConfig, clearAutoTimers, removeAutoListeners]);
 
   const handleNavigate = useCallback((nextPage: PageKey) => {
     setPage(nextPage);
     setDrawerOpen(false);
     window.scrollTo(0, 0);
   }, []);
+
+  const handleOpenPricing = useCallback(() => {
+    // Pricing needs real billing data, so leave the sandbox first if it is on.
+    if (demoRef.current.active) exitDemoMode();
+    setPricingOpen(true);
+  }, [exitDemoMode]);
+
+  const handleDateChange = useCallback((nextDate: string) => {
+    if (!demoRef.current.active) setSelectedDate(nextDate);
+  }, []);
+
+  // Pages send their own local updates while in Demo Mode; the sandbox store owns that state.
+  const handleDayUpdate = useCallback(
+    (incoming: DayBundle) => {
+      if (demoRef.current.active) return;
+      applyDay(incoming);
+    },
+    [applyDay]
+  );
+
+  // Manual Demo Mode: Esc leaves the sandbox and restores the real workspace.
+  useEffect(() => {
+    if (!demoActive || demoSnap.auto) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') exitDemoMode();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [demoActive, demoSnap.auto, exitDemoMode]);
+
+  // Clear timers and the demo transport if the app unmounts mid-showcase.
+  useEffect(
+    () => () => {
+      clearAutoTimers();
+      removeAutoListeners();
+      demoActions.exit();
+    },
+    [clearAutoTimers, removeAutoListeners]
+  );
 
   if (booting) return <BootScreen />;
 
@@ -343,7 +557,8 @@ function AppContent() {
     );
   }
 
-  const dayReady = day !== null && day.date === selectedDate;
+  const dayReady = effectiveDay !== null && effectiveDay.date === effectiveSelectedDate;
+  const wrapHeld = demoActive && demoSnap.auto && !demoSnap.wrapRevealed;
 
   return (
     <div className="app-shell">
@@ -355,16 +570,17 @@ function AppContent() {
         onClose={() => setDrawerOpen(false)}
         onLogout={() => void handleLogout()}
         onChangePassword={() => setPasswordOpen(true)}
-        onOpenPricing={() => setPricingOpen(true)}
+        onOpenPricing={handleOpenPricing}
+        onOpenSettings={demoEligible ? () => setSettingsOpen(true) : undefined}
       />
 
       <div className="main">
-        <TrialBar user={user} onOpenPricing={() => setPricingOpen(true)} />
+        <TrialBar user={user} onOpenPricing={handleOpenPricing} />
         <Topbar
           page={page}
-          date={selectedDate}
+          date={effectiveSelectedDate}
           theme={theme}
-          onDateChange={setSelectedDate}
+          onDateChange={handleDateChange}
           onThemeChange={handleThemeChange}
           onOpenMenu={() => setDrawerOpen(true)}
         />
@@ -375,36 +591,57 @@ function AppContent() {
             <DayError message={dayError} onRetry={() => setReloadNonce((value) => value + 1)} />
           )}
 
-          {dayReady && day && (
+          {dayReady && effectiveDay && (
             <>
               <div className={`page-host ${page === 'overview' ? 'is-active' : ''}`} hidden={page !== 'overview'}>
                 <OverviewPage
-                  day={day}
+                  key={`overview-${pageEpoch}`}
+                  day={effectiveDay}
                   username={user.username}
-                  selectedDate={selectedDate}
-                  onDayUpdate={applyDay}
+                  selectedDate={effectiveSelectedDate}
+                  onDayUpdate={handleDayUpdate}
                   onNavigate={handleNavigate}
+                  demoShowcase={demoActive}
                 />
               </div>
               <div className={`page-host ${page === 'planning' ? 'is-active' : ''}`} hidden={page !== 'planning'}>
                 <PlanningPage
-                  day={day}
-                  selectedDate={selectedDate}
-                  onDayUpdate={applyDay}
-                  onSelectDate={setSelectedDate}
+                  key={`planning-${pageEpoch}`}
+                  day={effectiveDay}
+                  selectedDate={effectiveSelectedDate}
+                  onDayUpdate={handleDayUpdate}
+                  onSelectDate={handleDateChange}
                 />
               </div>
               <div className={`page-host ${page === 'study' ? 'is-active' : ''}`} hidden={page !== 'study'}>
-                <StudyPage day={day} selectedDate={selectedDate} onDayUpdate={applyDay} userId={user.id} />
+                <StudyPage
+                  key={`study-${pageEpoch}`}
+                  day={effectiveDay}
+                  selectedDate={effectiveSelectedDate}
+                  onDayUpdate={handleDayUpdate}
+                  userId={user.id}
+                />
               </div>
               <div className={`page-host ${page === 'fitness' ? 'is-active' : ''}`} hidden={page !== 'fitness'}>
-                <FitnessPage day={day} selectedDate={selectedDate} onDayUpdate={applyDay} />
+                <FitnessPage
+                  key={`fitness-${pageEpoch}`}
+                  day={effectiveDay}
+                  selectedDate={effectiveSelectedDate}
+                  onDayUpdate={handleDayUpdate}
+                />
               </div>
               <div className={`page-host ${page === 'goals' ? 'is-active' : ''}`} hidden={page !== 'goals'}>
-                <GoalsPage />
+                <GoalsPage key={`goals-${pageEpoch}`} />
               </div>
               <div className={`page-host ${page === 'stats' ? 'is-active' : ''}`} hidden={page !== 'stats'}>
-                <StatsPage active={page === 'stats'} selectedDate={selectedDate} day={day} username={user.username} />
+                <StatsPage
+                  key={`stats-${pageEpoch}`}
+                  active={page === 'stats'}
+                  selectedDate={effectiveSelectedDate}
+                  day={effectiveDay}
+                  username={user.username}
+                  wrapHeld={wrapHeld}
+                />
               </div>
             </>
           )}
@@ -412,6 +649,17 @@ function AppContent() {
       </div>
 
       <MobileNav page={page} onNavigate={handleNavigate} />
+
+      {demoActive && !demoSnap.auto && <DemoToolbar onExit={exitDemoMode} />}
+
+      {demoEligible && (
+        <SettingsModal
+          open={settingsOpen}
+          onClose={() => setSettingsOpen(false)}
+          onEnterManual={enterManualDemo}
+          onPlayShowcase={startAutoShowcase}
+        />
+      )}
 
       <ChangePasswordModal open={passwordOpen} email={user.email} onClose={() => setPasswordOpen(false)} />
       <PricingScreen
@@ -423,14 +671,14 @@ function AppContent() {
         }}
       />
 
-      {dayReady && day && (
+      {dayReady && effectiveDay && (
         <CompanionWidget
           open={companionOpen}
           onOpenChange={setCompanionOpen}
-          day={day}
-          selectedDate={selectedDate}
-          onDayUpdate={applyDay}
-          rewardPulse={rewardPulse}
+          day={effectiveDay}
+          selectedDate={effectiveSelectedDate}
+          onDayUpdate={handleDayUpdate}
+          rewardPulse={demoActive ? 0 : rewardPulse}
         />
       )}
     </div>

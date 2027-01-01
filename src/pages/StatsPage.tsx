@@ -19,6 +19,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { api, errorMessage } from '../api';
+import { AnimatedNumber } from '../components/AnimatedNumber';
 import { useToast } from '../components/Toast';
 import {
   addDaysKey,
@@ -35,7 +36,6 @@ import {
 } from '../lib/date';
 import {
   downloadWeeklyWrapImage,
-  wrapPercent,
   wrapScreen,
   wrapSleep,
   wrapWorkout,
@@ -59,6 +59,8 @@ interface StatsPageProps {
   selectedDate: string;
   day: DayBundle;
   username: string;
+  /** Demo showcase: keeps the Weekly Wrap card in place but out of view until revealed. */
+  wrapHeld?: boolean;
 }
 
 type StudyFilter = 'week' | 'month' | 'allTime';
@@ -119,7 +121,9 @@ function StudyDonut({ subjects, totalMinutes }: { subjects: StudyWindow['subject
         })}
       </svg>
       <div className="an-donut-center" aria-hidden="true">
-        <span className="an-donut-hours">{formatNum(totalMinutes / 60, 1)}h</span>
+        <span className="an-donut-hours">
+          <AnimatedNumber value={totalMinutes / 60} format={(value) => `${formatNum(value, 1)}h`} />
+        </span>
         <span className="an-donut-caption">total</span>
       </div>
     </div>
@@ -189,7 +193,9 @@ function StudyBreakdown({
           <StudyDonut subjects={window.subjects} totalMinutes={window.totalMinutes} />
           <div className="an-study-detail">
             <div className="an-study-summary">
-              <span className="an-study-total">{formatNum(window.totalMinutes / 60, 1)}</span>
+              <span className="an-study-total">
+                <AnimatedNumber value={window.totalMinutes / 60} format={(value) => formatNum(value, 1)} />
+              </span>
               <span className="an-study-unit">total hours</span>
               <span className="an-study-sub">
                 {formatDuration(window.totalMinutes)} across {window.sessions}{' '}
@@ -310,6 +316,7 @@ function ConsistencyHeatmap({ heatmap }: { heatmap: AnalyticsResponse['heatmap']
                   {week.days.map((cell) => {
                     const future = cell.future || cell.date > heatmap.today;
                     const level = future ? 0 : levelFor(cell);
+                    const litToday = !future && cell.date === heatmap.today && cell.percent === 100;
                     const label = future
                       ? `${formatMDY(cell.date)} · no data yet`
                       : !cell.hasData
@@ -322,7 +329,7 @@ function ConsistencyHeatmap({ heatmap }: { heatmap: AnalyticsResponse['heatmap']
                     return (
                       <span
                         key={cell.date}
-                        className={`an-heat-cell ${future ? 'is-future' : ''} ${cell.hasData ? 'has-data' : ''}`}
+                        className={`an-heat-cell ${future ? 'is-future' : ''} ${cell.hasData ? 'has-data' : ''}${litToday ? ' is-today-lit' : ''}`}
                         data-level={future ? undefined : level}
                         role="img"
                         aria-label={label}
@@ -793,7 +800,7 @@ function FitnessStats({
           <div className="an-fitness-big">
             {percent !== null ? (
               <>
-                {percent}
+                <AnimatedNumber value={percent} format={(value) => String(Math.round(value))} />
                 <span>%</span>
               </>
             ) : (
@@ -917,10 +924,12 @@ function WeeklyWrapCard({
   active,
   username,
   day,
+  held = false,
 }: {
   active: boolean;
   username: string;
   day: DayBundle;
+  held?: boolean;
 }) {
   const { notify } = useToast();
   const currentMonday = startOfWeekMonday(todayKey());
@@ -1055,7 +1064,7 @@ function WeeklyWrapCard({
         </div>
       </div>
 
-      {!wrap && !error && (
+      {!wrap && !error && !held && (
         <div className="an-wrap-loading" role="status">
           <Loader2 size={16} className="spin" aria-hidden="true" />
           Building your wrap…
@@ -1071,7 +1080,7 @@ function WeeklyWrapCard({
         </div>
       )}
       {wrap && (
-        <div className={`wrap-card ${loading ? 'is-loading' : ''}`} aria-label={`${username}'s Weekly Wrap`}>
+        <div className={`wrap-card ${held ? 'is-held' : ''}`} aria-label={`${username}'s Weekly Wrap`}>
           <div className="wrap-card-glow" aria-hidden="true" />
           <div className="wrap-card-head">
             <span className="wrap-card-brand">Cindell · Weekly Wrap</span>
@@ -1082,7 +1091,13 @@ function WeeklyWrapCard({
           <div className="wrap-card-name">{username}&apos;s week</div>
           <div className="wrap-hero">
             <span className="wrap-hero-label">Overall consistency</span>
-            <span className="wrap-hero-value">{wrapPercent(wrap)}</span>
+            <span className="wrap-hero-value">
+              {wrap.consistency.percent !== null ? (
+                <AnimatedNumber value={wrap.consistency.percent} format={(value) => `${Math.round(value)}%`} />
+              ) : (
+                '—'
+              )}
+            </span>
             <span className="wrap-hero-sub">
               {wrap.consistency.percent !== null
                 ? `${wrap.consistency.daysLogged} of 7 ${wrap.consistency.daysLogged === 1 ? 'day' : 'days'} logged with activity`
@@ -1092,7 +1107,9 @@ function WeeklyWrapCard({
           <div className="wrap-tiles">
             <div className="wrap-tile">
               <span className="wrap-tile-label">Study</span>
-              <span className="wrap-tile-value">{formatNum(wrap.study.minutes / 60, 1)}h</span>
+              <span className="wrap-tile-value">
+                <AnimatedNumber value={wrap.study.minutes / 60} format={(value) => `${formatNum(value, 1)}h`} />
+              </span>
               <span className="wrap-tile-sub">
                 {wrap.study.topSubject
                   ? `Top subject · ${wrap.study.topSubject.name} (${formatDuration(wrap.study.topSubject.minutes)})`
@@ -1217,7 +1234,7 @@ function WeeklyWrapCard({
 
 /* ---------------------------------- Page ---------------------------------- */
 
-export function StatsPage({ active, selectedDate, day, username }: StatsPageProps) {
+export function StatsPage({ active, selectedDate, day, username, wrapHeld = false }: StatsPageProps) {
   const { notify } = useToast();
   const [exporting, setExporting] = useState(false);
   const [data, setData] = useState<AnalyticsResponse | null>(null);
@@ -1330,15 +1347,25 @@ export function StatsPage({ active, selectedDate, day, username }: StatsPageProp
         </div>
         <div className="page-stats">
           <div className="page-stat">
-            <span className="page-stat-value">{formatNum(allTimeMinutes / 60, 1)}h</span>
+            <span className="page-stat-value">
+              <AnimatedNumber value={allTimeMinutes / 60} format={(value) => `${formatNum(value, 1)}h`} />
+            </span>
             <span className="page-stat-label">study all time</span>
           </div>
           <div className="page-stat">
-            <span className="page-stat-value">{consistencyPercent !== null ? `${consistencyPercent}%` : '—'}</span>
+            <span className="page-stat-value">
+              {consistencyPercent !== null ? (
+                <AnimatedNumber value={consistencyPercent} format={(value) => `${Math.round(value)}%`} />
+              ) : (
+                '—'
+              )}
+            </span>
             <span className="page-stat-label">split consistency</span>
           </div>
           <div className="page-stat">
-            <span className="page-stat-value">{activeDays}</span>
+            <span className="page-stat-value">
+              <AnimatedNumber value={activeDays} format={(value) => String(Math.round(value))} />
+            </span>
             <span className="page-stat-label">active days · {weekCount || 16} wks</span>
           </div>
         </div>
@@ -1376,7 +1403,7 @@ export function StatsPage({ active, selectedDate, day, username }: StatsPageProp
               {error}
             </div>
           )}
-          <WeeklyWrapCard active={active} username={username} day={day} />
+          <WeeklyWrapCard active={active} username={username} day={day} held={wrapHeld} />
           <ConsistencyHeatmap heatmap={data.heatmap} />
           <StudyBreakdown data={data.study} filter={studyFilter} onFilter={setStudyFilter} />
           <WellnessTrends trends={data.trends} />

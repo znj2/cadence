@@ -1,4 +1,4 @@
-import { KeyRound, LogOut, Sparkles, X } from 'lucide-react';
+import { KeyRound, LogOut, Settings, Sparkles, X } from 'lucide-react';
 import { NAV_ITEMS } from '../nav';
 import type { PageKey, User } from '../types';
 import { LogoMark } from './Logo';
@@ -12,6 +12,8 @@ interface SidebarProps {
   onLogout: () => void;
   onChangePassword: () => void;
   onOpenPricing: () => void;
+  /** Passed only for the demo account; regular accounts never render this entry. */
+  onOpenSettings?: () => void;
 }
 
 export function Sidebar({
@@ -23,6 +25,7 @@ export function Sidebar({
   onLogout,
   onChangePassword,
   onOpenPricing,
+  onOpenSettings,
 }: SidebarProps) {
   return (
     <>
@@ -80,6 +83,19 @@ export function Sidebar({
             </div>
           </div>
           <div className="account-actions">
+            {onOpenSettings && (
+              <button
+                type="button"
+                className="btn btn-quiet btn-block"
+                onClick={() => {
+                  onOpenSettings();
+                  onClose();
+                }}
+              >
+                <Settings size={15} aria-hidden="true" />
+                Settings
+              </button>
+            )}
             <button
               type="button"
               className="btn btn-quiet btn-block"

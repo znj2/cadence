@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Check, ListChecks, Loader2, Plus, Trash2 } from 'lucide-react';
+import { Check, Flame, ListChecks, Loader2, Plus, Trash2 } from 'lucide-react';
 import { api, errorMessage } from '../api';
 import type { DayBundle, DayResponse } from '../types';
+import { AnimatedNumber } from './AnimatedNumber';
 import { useToast } from './Toast';
 
 interface HabitTrackerProps {
@@ -137,6 +138,16 @@ export function HabitTracker({ date, habits, onDayUpdate }: HabitTrackerProps) {
                 >
                   {habit.name}
                 </button>
+                {typeof habit.streak === 'number' && (
+                  <span
+                    key={habit.streak}
+                    className={`habit-streak ${habit.done ? 'is-active' : ''}`}
+                    title={`${habit.streak}-day streak`}
+                  >
+                    <Flame size={12} aria-hidden="true" />
+                    <AnimatedNumber value={habit.streak} format={(value) => `${Math.round(value)}d`} />
+                  </span>
+                )}
                 {toggling && <Loader2 size={14} className="spin habit-spinner" aria-hidden="true" />}
                 <button
                   type="button"

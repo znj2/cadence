@@ -1,0 +1,297 @@
+/* ==========================================================================
+   Demo Mode — toolbar, settings panel, and Reel stat-climb animations
+   Uses only the existing Obsidian Sage theme tokens.
+   ========================================================================== */
+
+/* ------------------------------- Demo toolbar ----------------------------- */
+
+.demo-toolbar {
+  position: fixed;
+  left: 50%;
+  bottom: 22px;
+  z-index: 70;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100vw - 32px);
+  padding: 8px 10px 8px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  color: var(--ink);
+  box-shadow: var(--shadow-lg);
+  transform: translateX(-50%);
+}
+.demo-toolbar-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.demo-toolbar-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  line-height: 1.25;
+}
+.demo-toolbar-copy strong {
+  font-size: 12px;
+  font-weight: 620;
+  letter-spacing: -0.01em;
+}
+.demo-toolbar-copy span {
+  overflow: hidden;
+  font-size: 11px;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.demo-toolbar-exit {
+  flex-shrink: 0;
+}
+
+@media (max-width: 720px) {
+  .demo-toolbar {
+    right: 12px;
+    bottom: 86px;
+    left: 12px;
+    max-width: none;
+    transform: none;
+  }
+  .demo-toolbar-copy span {
+    white-space: normal;
+  }
+}
+
+/* ------------------------------ Settings modal ----------------------------- */
+
+.settings-demo {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.settings-demo-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+}
+.settings-demo-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+  border-radius: 10px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.settings-demo-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 620;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+}
+.settings-demo-copy {
+  margin: 3px 0 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.settings-demo-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.settings-demo-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  padding: 13px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-2);
+}
+.settings-demo-option-copy {
+  display: flex;
+  flex: 1 1 220px;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.settings-demo-option-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.settings-demo-option-text {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+.settings-demo-option .btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.settings-demo-foot {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--faint);
+}
+
+/* ------------------------- Habit ticks and streaks ------------------------- */
+
+@keyframes demoHabitPop {
+  0% {
+    transform: scale(0.72);
+  }
+  55% {
+    transform: scale(1.26);
+  }
+  100% {
+    transform: scale(1.03);
+  }
+}
+.habit-check.is-checked {
+  animation: demoHabitPop 450ms ease-out;
+}
+
+@keyframes demoStreakPop {
+  0% {
+    transform: scale(0.86);
+  }
+  50% {
+    transform: scale(1.14);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+.habit-streak {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+  height: 22px;
+  padding: 0 7px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
+  animation: demoStreakPop 450ms ease-out;
+}
+.habit-streak.is-active {
+  border-color: transparent;
+  background: var(--accent);
+  color: #f3f2ee;
+}
+
+/* --------------------------- Master progress glow -------------------------- */
+
+@keyframes demoMasterGlow {
+  0% {
+    box-shadow: var(--shadow-md), 0 0 0 0 var(--focus-ring);
+  }
+  45% {
+    box-shadow: var(--shadow-md), 0 0 40px 2px var(--focus-ring);
+  }
+  100% {
+    box-shadow: var(--shadow-md), 0 10px 34px -20px var(--focus-ring);
+  }
+}
+.master-card.is-perfect {
+  animation: demoMasterGlow 950ms ease-out;
+}
+
+/* ------------------------------ Heatmap today ------------------------------ */
+
+.an-heat-cell {
+  transition: background-color 450ms ease-out, box-shadow 450ms ease-out, transform 450ms ease-out;
+}
+@keyframes demoHeatLit {
+  0% {
+    transform: scale(0.82);
+    box-shadow: 0 0 0 0 var(--focus-ring);
+  }
+  45% {
+    transform: scale(1.4);
+    box-shadow: 0 0 0 3px var(--focus-ring), 0 0 20px var(--focus-ring);
+  }
+  100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 2px var(--focus-ring), 0 0 16px var(--focus-ring);
+  }
+}
+.an-heat-cell.is-today-lit {
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--focus-ring), 0 0 16px var(--focus-ring);
+  animation: demoHeatLit 800ms ease-out;
+}
+
+/* ------------------------------ Weekly Wrap reveal ------------------------- */
+
+.wrap-card {
+  transition: opacity 220ms ease, transform 450ms ease-out, box-shadow 450ms ease-out;
+}
+.wrap-card.is-held {
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(16px) scale(0.98);
+}
+
+/* --------------------------- Companion level up ---------------------------- */
+
+@keyframes demoCompanionHop {
+  0% {
+    transform: translateY(0) scale(1);
+  }
+  30% {
+    transform: translateY(-14px) scale(1.07);
+  }
+  55% {
+    transform: translateY(0) scale(0.97);
+  }
+  75% {
+    transform: translateY(-4px) scale(1.02);
+  }
+  100% {
+    transform: translateY(0) scale(1);
+  }
+}
+.companion-launcher.is-level-up {
+  border-color: var(--focus);
+  box-shadow: 0 0 0 3px var(--focus-ring), var(--shadow-lg);
+  animation: demoCompanionHop 900ms ease-out;
+}
+.companion-launcher.is-level-up .companion-launcher-art {
+  background: var(--accent);
+}
+.companion-launcher.is-level-up .companion-launcher-level {
+  color: var(--accent-text);
+}
+
+/* ------------------------------ Reduced motion ----------------------------- */
+
+@media (prefers-reduced-motion: reduce) {
+  .habit-check.is-checked,
+  .habit-streak,
+  .master-card.is-perfect,
+  .an-heat-cell.is-today-lit,
+  .companion-launcher.is-level-up {
+    animation: none;
+  }
+}

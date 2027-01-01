@@ -17,6 +17,7 @@ import {
   Watch,
 } from 'lucide-react';
 import { api, errorMessage } from '../api';
+import { AnimatedNumber } from '../components/AnimatedNumber';
 import { playCompletionChime, primeCompletionChime } from '../lib/chime';
 import { Modal } from '../components/Modal';
 import { ScratchpadCard } from '../components/ScratchpadCard';
@@ -914,10 +915,10 @@ export function StudyPage({ day, selectedDate, onDayUpdate, userId }: StudyPageP
                 <>
                   <div className="metric-main">
                     <div className="metric-value">
-                      <span className="metric-big">{formatNum(studyMinutes, 0)}</span>
+                      <AnimatedNumber value={studyMinutes} format={(value) => formatNum(value, 0)} className="metric-big" />
                       <span className="metric-unit">/ {target} min</span>
                     </div>
-                    <span className="metric-pct">{Math.round(targetPct)}%</span>
+                    <AnimatedNumber value={targetPct} format={(value) => `${Math.round(value)}%`} className="metric-pct" />
                   </div>
                   <div className="meter" aria-hidden="true">
                     <div className={`meter-fill ${targetMet ? 'is-full' : ''}`} style={{ width: `${targetPct}%` }} />

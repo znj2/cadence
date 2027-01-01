@@ -21,6 +21,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { api, errorMessage } from '../api';
+import { AnimatedNumber } from '../components/AnimatedNumber';
 import { EveningCheckinCard } from '../components/EveningCheckin';
 import { GoalModals, type GoalEditor } from '../components/GoalModals';
 import { HabitTracker } from '../components/HabitTracker';
@@ -46,6 +47,8 @@ interface OverviewPageProps {
   selectedDate: string;
   onDayUpdate: (day: DayBundle) => void;
   onNavigate: (page: PageKey) => void;
+  /** Demo showcase: show water in litres and screen time in minutes for clean on-camera numbers. */
+  demoShowcase?: boolean;
 }
 
 const COMPONENT_ICONS: Record<ComponentKey, LucideIcon> = {
@@ -60,7 +63,7 @@ const COMPONENT_ICONS: Record<ComponentKey, LucideIcon> = {
   nutrition: Apple,
 };
 
-export function OverviewPage({ day, username, selectedDate, onDayUpdate, onNavigate }: OverviewPageProps) {
+export function OverviewPage({ day, username, selectedDate, onDayUpdate, onNavigate, demoShowcase = false }: OverviewPageProps) {
   const { notify } = useToast();
   const [busy, setBusy] = useState<string | null>(null);
   const [goalEditor, setGoalEditor] = useState<GoalEditor>(null);
@@ -142,9 +145,11 @@ export function OverviewPage({ day, username, selectedDate, onDayUpdate, onNavig
   const waterGoalMl = hasWaterGoal ? (waterUnit === 'ml' ? waterGoal : waterGoal * glassMl) : 0;
   const waterAddMl = waterUnit === 'ml' ? 250 : glassMl;
   const waterActualMl = day.water.actualMl;
-  const waterDisplay = waterUnit === 'ml' ? Math.round(waterActualMl) : formatNum(waterActualMl / glassMl, 1);
   const waterPct = waterGoalMl > 0 ? Math.min(100, (waterActualMl / waterGoalMl) * 100) : 0;
-  const waterUnitLabel = waterUnit === 'ml' ? 'ml' : 'glasses';
+  const waterUnitLabel = demoShowcase ? 'L' : waterUnit === 'ml' ? 'ml' : 'glasses';
+  const waterGoalLabel = demoShowcase ? formatNum(waterGoalMl / 1000, 2) : (waterGoal ?? 0).toLocaleString();
+  const waterValueLabel = (value: number) =>
+    demoShowcase ? formatNum(value / 1000, 2) : waterUnit === 'ml' ? String(Math.round(value)) : formatNum(value / glassMl, 1);
 
   const readingGoal = settings.readingGoal;
   const hasReadingGoal = readingGoal !== null;
@@ -177,6 +182,7 @@ export function OverviewPage({ day, username, selectedDate, onDayUpdate, onNavig
   const screenActualMin = day.screen.actualMin;
   const hasScreenGoal = screenGoalMin !== null;
   const screenMet = hasScreenGoal && screenActualMin !== null && screenActualMin <= screenGoalMin;
+  const screenGoalShort = screenGoalMin !== null ? `${Math.floor(screenGoalMin / 60)}h${screenGoalMin % 60 ? ` ${screenGoalMin % 60}m` : ''}` : '';
   const screenOverMin =
     hasScreenGoal && screenActualMin !== null && screenActualMin > screenGoalMin ? screenActualMin - screenGoalMin : 0;
   const screenMeter =
@@ -414,7 +420,7 @@ export function OverviewPage({ day, username, selectedDate, onDayUpdate, onNavig
               Daily master progress
             </span>
             <div className="master-number">
-              <span className="master-percent">{progress.percent}</span>
+              <AnimatedNumber value={progress.percent} className="master-percent" />
               <span className="master-symbol">%</span>
             </div>
           </div>
@@ -476,7 +482,7 @@ export function OverviewPage({ day, username, selectedDate, onDayUpdate, onNavig
                   ) : component.met ? (
                     <Check size={13} strokeWidth={2.8} />
                   ) : (
-                    `${Math.round(component.value * 100)}%`
+                    <AnimatedNumber value={component.value * 100} format={(value) => `${Math.round(value)}%`} />
                   )}
                 </span>
               </div>
@@ -606,7 +612,7 @@ export function OverviewPage({ day, username, selectedDate, onDayUpdate, onNavig
                   Water
                 </h2>
                 <p className="card-sub">
-                  {hasWaterGoal ? `Goal · ${waterGoal.toLocaleString()} ${waterUnitLabel}` : 'Hydration'}
+                  {hasWaterGoal ? `Goal · ${waterGoalLabel} ${waterUnitLabel}` : 'Hydration'}
                 </p>
               </div>
             </div>
@@ -625,12 +631,12 @@ export function OverviewPage({ day, username, selectedDate, onDayUpdate, onNavig
             <>
               <div className="metric-main">
                 <div className="metric-value">
-                  <span className="metric-big">{waterDisplay}</span>
+                  <AnimatedNumber value={waterActualMl} format={waterValueLabel} className="metric-big" />
                   <span className="metric-unit">
-                    / {waterGoal.toLocaleString()} {waterUnitLabel}
+                    / {waterGoalLabel} {waterUnitLabel}
                   </span>
                 </div>
-                <span className="metric-pct">{Math.round(waterPct)}%</span>
+                <AnimatedNumber value={waterPct} format={(value) => `${Math.round(value)}%`} className="metric-pct" />
               </div>
               <div className="meter" aria-hidden="true">
                 <div className={`meter-fill ${waterPct >= 100 ? 'is-full' : ''}`} style={{ width: `${waterPct}%` }} />
@@ -708,10 +714,10 @@ export function OverviewPage({ day, username, selectedDate, onDayUpdate, onNavig
             <>
               <div className="metric-main">
                 <div className="metric-value">
-                  <span className="metric-big">{readingPages}</span>
+                  <AnimatedNumber value={readingPages} format={(value) => String(Math.round(value))} className="metric-big" />
                   <span className="metric-unit">/ {readingGoal} pages</span>
                 </div>
-                <span className="metric-pct">{Math.round(readingPct)}%</span>
+                <AnimatedNumber value={readingPct} format={(value) => `${Math.round(value)}%`} className="metric-pct" />
               </div>
               <div className="meter" aria-hidden="true">
                 <div className={`meter-fill ${readingPct >= 100 ? 'is-full' : ''}`} style={{ width: `${readingPct}%` }} />
@@ -920,7 +926,11 @@ export function OverviewPage({ day, username, selectedDate, onDayUpdate, onNavig
                   Screen time
                 </h2>
                 <p className="card-sub">
-                  {hasScreenGoal ? `Limit · max ${formatNum(screenGoalMin / 60, 2)} hours` : 'Daily limit'}
+                  {hasScreenGoal
+                    ? demoShowcase
+                      ? `Limit · max ${screenGoalShort}`
+                      : `Limit · max ${formatNum(screenGoalMin / 60, 2)} hours`
+                    : 'Daily limit'}
                 </p>
               </div>
             </div>
@@ -954,11 +964,17 @@ export function OverviewPage({ day, username, selectedDate, onDayUpdate, onNavig
           <div className="body-metric">
             <div className="body-number">
               <span className="metric-big">
-                {screenActualMin !== null ? formatNum(screenActualMin / 60, 2) : '—'}
+                {screenActualMin !== null
+                  ? demoShowcase
+                    ? `${Math.round(screenActualMin)}m`
+                    : formatNum(screenActualMin / 60, 2)
+                  : '—'}
               </span>
               <span className="metric-unit">
                 {hasScreenGoal
-                  ? `hours · max ${formatNum(screenGoalMin / 60, 2)}h`
+                  ? demoShowcase
+                    ? `today · max ${screenGoalShort}`
+                    : `hours · max ${formatNum(screenGoalMin / 60, 2)}h`
                   : screenActualMin !== null
                     ? 'hours today'
                     : 'hours'}

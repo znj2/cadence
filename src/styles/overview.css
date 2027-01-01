@@ -204,7 +204,7 @@
   border-radius: 999px;
   background: linear-gradient(90deg, #7ca58c 0%, #bad6c4 100%);
   box-shadow: 0 0 22px rgba(155, 193, 170, 0.25);
-  transition: width 0.7s var(--ease-out);
+  transition: width 450ms ease-out;
 }
 .master-bar-fill::after {
   content: '';

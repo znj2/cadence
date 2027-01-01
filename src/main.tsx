@@ -13,6 +13,7 @@ import './styles/goals.css';
 import './styles/stats.css';
 import './styles/billing.css';
 import './styles/landing.css';
+import './styles/demo.css';
 import App from './App';
 
 createRoot(document.getElementById('root')!).render(

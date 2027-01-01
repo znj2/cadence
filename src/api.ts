@@ -14,8 +14,25 @@ interface ApiOptions {
   signal?: AbortSignal;
 }
 
+export interface ApiInterceptorOptions {
+  method: string;
+  body?: unknown;
+  signal?: AbortSignal;
+}
+
+type ApiInterceptor = (path: string, options: ApiInterceptorOptions) => unknown | Promise<unknown>;
+
+// Demo Mode installs an in-memory transport here. While it is set, no request
+// leaves the browser, so the real workspace can never be read or written.
+let interceptor: ApiInterceptor | null = null;
+
+export function setApiInterceptor(next: ApiInterceptor | null): void {
+  interceptor = next;
+}
+
 export async function api<T>(path: string, options: ApiOptions = {}): Promise<T> {
   const { method = 'GET', body, signal } = options;
+  if (interceptor) return Promise.resolve(interceptor(path, { method, body, signal })) as Promise<T>;
   let response: Response;
   try {
     response = await fetch(path, {
